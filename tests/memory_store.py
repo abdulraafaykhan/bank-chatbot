@@ -26,15 +26,30 @@ def matches(row, query):
             for op, target in expected.items():
                 if op == "$exists" and (value is not None) != target:
                     return False
-                if op == "$in" and value not in target:
+                if op == "$in" and value not in target and not (isinstance(value, list) and set(value) & set(target)):
+                    return False
+                if op == "$ne" and value == target:
                     return False
                 if op == "$lte" and (value is None or value > target):
                     return False
                 if op == "$gt" and (value is None or value <= target):
                     return False
-        elif value != expected:
+                if op == "$gte" and (value is None or value < target):
+                    return False
+                if op == "$lt" and (value is None or value >= target):
+                    return False
+        # Mongo matches a scalar against an array field when any element equals it.
+        elif value != expected and not (isinstance(value, list) and expected in value):
             return False
     return True
+
+
+def project(row, projection):
+    if not projection:
+        return row
+    if any(flag for key, flag in projection.items() if key != "_id"):
+        return {key: row[key] for key in row if projection.get(key)}
+    return {key: value for key, value in row.items() if projection.get(key, 1)}
 
 
 def set_value(row, path, value):
@@ -53,12 +68,13 @@ class MemoryStore:
         values = self.find(name, query, **kwargs)
         return values[0] if values else None
 
-    def find(self, name, query, *, sort=None, limit=0):
+    def find(self, name, query, *, sort=None, limit=0, projection=None):
         values = [copy.deepcopy(row) for row in self.data[name] if matches(row, query)]
         if sort:
             for key, direction in reversed(sort):
                 values.sort(key=lambda row: get(row, key) or "", reverse=direction < 0)
-        return values[:limit] if limit else values
+        values = values[:limit] if limit else values
+        return [project(row, projection) for row in values]
 
     def put(self, name, identity, value):
         with self.lock:

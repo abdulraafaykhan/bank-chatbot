@@ -17,6 +17,8 @@ class Secrets(BaseSettings):
     groq_api_key: SecretStr = Field(min_length=1)
     gemini_api_key: SecretStr = Field(min_length=1)
     mongodb_uri: SecretStr = Field(min_length=1)
+    # Optional so the chat starts without it; /api/obs/* answers 401 to everyone until it is set.
+    admin_token: SecretStr | None = None
     log_level: str | None = None
 
 
@@ -97,6 +99,14 @@ class Observability(BaseModel):
     quota_warn_pct: int = Field(gt=0, le=100)
     default_time_range: str
     content_keys: list[str]
+    query_row_cap: int = Field(gt=0)
+    span_row_cap: int = Field(gt=0)
+    page_size: int = Field(gt=0)
+    page_size_max: int = Field(gt=0)
+    chart_buckets: int = Field(gt=0)
+    stuck_job_minutes: int = Field(gt=0)
+    account_tools: list[str]
+    injection_patterns: list[str]
     price_table: dict[str, Price]
 
 

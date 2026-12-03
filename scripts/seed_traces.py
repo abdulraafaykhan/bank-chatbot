@@ -151,7 +151,8 @@ class Seeder:
 
     def tool(self, t, name):
         rng = self.rng
-        with t.group('tool', name, 'TOOL', tool_name=name, args={'query': 'sample'}, result_summary={'code': 'OK'}, status='ok', envelope_code='OK', attempt=1):
+        with t.group('tool', name, 'TOOL', tool_name=name, result_summary={'code': 'OK'}, status='ok', envelope_code='OK', attempt=1,
+                     input={'reason': 'lost card'} if name == 'escalate_to_human' else {'query': 'sample'}, output={'ok': True, 'code': 'OK'}):
             if name == 'search_bank_knowledge':
                 with t.group('retrieval', 'search knowledge', 'RAG', query_original='NEFT charges', query_used='NEFT charges', top_k=5, filters={'namespace': 'bank', 'lifecycle': 'active'}) as span:
                     hits = [{'doc': DOCS[i % len(DOCS)][0], 'chunk': f'chk_{uuid4().hex[:8]}', 'vector_score': round(rng.uniform(0.55, 0.88), 3), 'keyword_score': round(rng.uniform(0.5, 3.0), 3), 'rrf_rank': i + 1, 'used': i < 3} for i in range(5)]
@@ -243,13 +244,15 @@ class Seeder:
                          assistant_message='Done. Your cheque book request is CB-2612-0042.' if step == 'confirm' else 'Please choose the next option.', auth_state='VERIFIED')
             self.prepass(t, t.doc['user_message'])
             flow_span = ('flow', 'set slots' if step != 'confirm' else 'submit request', 'FLOW', 20)
-            flow_attrs = {'flow': 'chequebook', 'event': 'slot' if step != 'confirm' else 'submit', 'slots_filled': ['pages', 'delivery', 'address', 'confirm'].index(step) + 1, 'outcome': 'OK'}
+            flow_attrs = {'flow': 'chequebook', 'event': 'open' if step == 'pages' else 'slot' if step != 'confirm' else 'submit', 'slots_filled': ['pages', 'delivery', 'address', 'confirm'].index(step) + 1, 'outcome': 'OK'}
             if step == 'pages':
                 self.agent_turn(t, True, ['chequebook_set_slots'], flow=True)
                 t.add(*flow_span, **flow_attrs)
             else:
                 with t.group('turn', 'chat turn', 'API'):
                     t.add(*flow_span, **flow_attrs)
+                    if step == 'address':
+                        t.add('flow', 'flow summary', 'FLOW', 5, flow='chequebook', event='summary', outcome='OK')
                     t.add('code_only', 'code only reply', 'API', 0.5, handler='buttons')
             t.doc['flow'] = {'name': 'chequebook', 'state_before': None if step == 'pages' else 'COLLECTING', 'state_after': None if step == 'confirm' else 'AWAITING_CONFIRM' if step == 'address' else 'COLLECTING'}
             if step == 'confirm':

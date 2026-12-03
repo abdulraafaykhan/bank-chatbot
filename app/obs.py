@@ -35,7 +35,7 @@ def estimate_tokens(text: str) -> int:
     return math.ceil(len(text or '') / get_settings().chunking['chars_per_token'])
 
 
-def _bare(model: str) -> str:
+def bare_model(model: str) -> str:
     for prefix in ('groq/', 'gemini/'):
         if model.startswith(prefix):
             return model[len(prefix):]
@@ -43,8 +43,8 @@ def _bare(model: str) -> str:
 
 
 def price(model: str):
-    table = {_bare(name): value for name, value in get_settings().observability.price_table.items()}
-    return table.get(_bare(model or ''))
+    table = {bare_model(name): value for name, value in get_settings().observability.price_table.items()}
+    return table.get(bare_model(model or ''))
 
 
 def cost(model: str, tokens_in: int, tokens_out: int) -> tuple[float, float]:

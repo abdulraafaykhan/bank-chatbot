@@ -62,6 +62,7 @@ Common filters: `from`, `to`, `session_id`, `model`, `tool`, `status`, `limit`, 
 - `/security` audit checks
 - `/system` config snapshots, DB latency, app version
 Percentiles (p50/p95/p99) are computed in Python from a capped row set; do not rely on Mongo `$percentile`.
+Implementation: routes in `app/obs_api.py` (header `X-Admin-Token`, 401 otherwise), aggregations in `app/obs_queries.py`. Every response is `{meta: {from, to, rows, capped}, ...}`; `/traces`, `/sessions` use keyset cursors (`items` + `next_cursor`), `/errors` an offset cursor; the exact keys per page are in the function docstrings of `app/obs_queries.py` and pinned by `tests/test_obs_api.py`.
 
 ## 7. Pages
 Left sidebar nav, top bar with time range and filters, every chart and row drills into the matching traces.

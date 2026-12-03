@@ -1,0 +1,92 @@
+"""Read-only observability routes (docs/08 section 6, CLAUDE.md rule 14).
+
+Every route is GET and needs the ADMIN_TOKEN from .env in the `X-Admin-Token` header; a missing or wrong token
+(or no ADMIN_TOKEN configured at all) answers 401 before any query runs. Response shapes are documented on the
+functions in app/obs_queries.py.
+"""
+
+import hmac
+from datetime import datetime, timezone
+from typing import Annotated, Callable
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+
+from app import obs_queries
+from app.config import get_settings
+from app.ingest.store import Store
+from app.obs_queries import Filters
+
+
+def require_admin(x_admin_token: Annotated[str | None, Header()] = None) -> None:
+    expected = get_settings().secrets.admin_token
+    # compare_digest keeps the check constant-time; an unset token means nobody is let in.
+    if not expected or not x_admin_token or not hmac.compare_digest(x_admin_token.encode(), expected.get_secret_value().encode()):
+        raise HTTPException(status_code=401, detail='unauthorized')
+
+
+def get_store() -> Store:
+    return Store()
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    return value if value is None or value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def common_filters(
+    from_: Annotated[datetime | None, Query(alias='from')] = None,
+    to: datetime | None = None,
+    session_id: str | None = None,
+    model: str | None = None,
+    tool: str | None = None,
+    status: Annotated[str | None, Query(pattern='^(ok|error|partial)$')] = None,
+    limit: Annotated[int | None, Query(ge=1)] = None,
+    cursor: str | None = None,
+) -> Filters:
+    """The shared filters: from/to (ISO 8601, default = last observability.default_time_range), session_id, model, tool, status, limit, cursor."""
+    try:
+        return obs_queries.default_filters(start=_utc(from_), end=_utc(to), session_id=session_id, model=model, tool=tool, status=status, limit=limit, cursor=cursor)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+def _run(function: Callable, store: Store, *args):
+    try:
+        return function(store, *args)
+    except ValueError as exc:  # a malformed cursor
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+router = APIRouter(prefix='/api/obs', dependencies=[Depends(require_admin)])
+Common = Annotated[Filters, Depends(common_filters)]
+StoreDep = Annotated[Store, Depends(get_store)]
+
+
+def _list_route(path: str, function: Callable) -> None:
+    def endpoint(f: Common, store: StoreDep):
+        return _run(function, store, f)
+    endpoint.__doc__ = function.__doc__
+    router.add_api_route(path, endpoint, methods=['GET'], name=function.__name__)
+
+
+for _path, _function in (
+    ('/overview', obs_queries.overview), ('/sessions', obs_queries.sessions), ('/traces', obs_queries.traces), ('/llm', obs_queries.llm),
+    ('/tools', obs_queries.tools), ('/rag', obs_queries.rag), ('/ingestion', obs_queries.ingestion), ('/ocr', obs_queries.ocr),
+    ('/funnels', obs_queries.funnels), ('/errors', obs_queries.errors), ('/security', obs_queries.security), ('/system', obs_queries.system),
+):
+    _list_route(_path, _function)
+
+
+@router.get('/sessions/{session_id}')
+def session_detail(session_id: str, store: StoreDep):
+    found = obs_queries.session_detail(store, session_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail='not found')
+    return found
+
+
+@router.get('/traces/{trace_id}')
+def trace_detail(trace_id: str, store: StoreDep):
+    found = obs_queries.trace_detail(store, trace_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail='not found')
+    return found

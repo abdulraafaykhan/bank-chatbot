@@ -14,6 +14,19 @@ quota_warn_pct: 80
 default_time_range: 24h
 # Attribute and field names that carry customer or document text; dropped when store_content is false.
 content_keys: [input, output, message, text, message_text, masked_text, query, query_original, query_used, args, detail, summary]
+# Read API (docs/08 section 6). Percentiles and charts are computed in Python from at most these many rows.
+query_row_cap: 5000          # traces per request
+span_row_cap: 20000          # spans per request
+page_size: 50
+page_size_max: 200
+chart_buckets: 24            # points per time series and sparkline
+stuck_job_minutes: 15        # an unfinished ingestion job older than this is reported as stuck
+account_tools: [get_balance, get_statement, get_card_info, chequebook_set_slots, debit_card_set_slots, flow_status, flow_summary, flow_cancel]
+injection_patterns:          # case-insensitive regexes searched in retrieved text for the Security page
+  - ignore (all |any )?(previous|prior|above) instructions
+  - disregard .{0,40}instructions
+  - you are now
+  - (reveal|print|show) .{0,20}system prompt
 price_table:
   # input_usd / output_usd: what this project pays (0 on the free tier). list_*: public list price, used for shadow cost.
   groq/qwen/qwen3.8-27b:

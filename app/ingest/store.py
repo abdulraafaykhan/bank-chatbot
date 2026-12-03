@@ -9,9 +9,9 @@ class Store:
         with log.span("DB", "find one", collection=name):
             return collection(name).find_one(query, **kwargs)
 
-    def find(self, name: str, query: dict, *, sort=None, limit: int = 0):
+    def find(self, name: str, query: dict, *, sort=None, limit: int = 0, projection=None):
         with log.span("DB", "find", collection=name):
-            cursor = collection(name).find(query)
+            cursor = collection(name).find(query, projection)
             if sort:
                 cursor = cursor.sort(sort)
             if limit:
