@@ -18,17 +18,29 @@ from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_fixe
 from app.config import get_settings
 from app.db import collection
 from app.log import log, mask_text, mask_payload
+from app.obs import estimate_tokens
 from app.vision import parse_vision_json, postprocess_vision
 from app.usage import meter, session_context
 
 
-def record_usage(result=None, model='scripted', kind='llm', *, cached=False):
+def _result_text(result) -> str:
+    try:
+        return getattr(result, 'text', None) or result.choices[0].message.content or ''
+    except Exception:
+        return ''
+
+
+def record_usage(result=None, model='scripted', kind='llm', *, cached=False, prompt=''):
     usage = getattr(result, 'usage', None) or getattr(result, 'usage_metadata', None)
     incoming = getattr(usage, 'prompt_tokens', None) or getattr(usage, 'prompt_token_count', 0)
     outgoing = getattr(usage, 'completion_tokens', None)
     if outgoing is None:
         outgoing = (getattr(usage, 'candidates_token_count', 0) or 0) + (getattr(usage, 'thoughts_token_count', 0) or 0)
-    counted = meter.add(session_context.get(), model, kind, incoming, outgoing, cached=cached)
+    # A provider that reports no usage gets a chars-per-token estimate, flagged so cost pages can say so.
+    estimated = result is not None and usage is None and not cached
+    if estimated:
+        incoming, outgoing = estimate_tokens(prompt), estimate_tokens(_result_text(result))
+    counted = meter.add(session_context.get(), model, kind, incoming, outgoing, cached=cached, estimated=estimated)
     log.step('VLM' if kind == 'vlm' else 'LLM', 'token usage', model=model, **counted)
     return counted
 
@@ -97,10 +109,12 @@ class QuotaGuard:
                 return_document=ReturnDocument.AFTER,
             )
         if result is None:
+            log.trace(limits_hit=[f"quotas.{kind}_requests_per_day"])
             log.step(
                 "LLM" if kind == "llm" else kind.upper(), "quota exhausted", kind=kind
             )
             raise QuotaExceeded(f"{kind} request budget exhausted")
+        log.attrs(quota_kind=kind, quota_used=result[field], quota_budget=limit, quota_remaining=limit - result[field])
         log.step(
             "EMBED" if kind == "embed" else "LLM" if kind == "llm" else "VLM",
             "quota reserved",
@@ -141,6 +155,13 @@ def _vision_fallback_error(exc: Exception) -> bool:
     )
 
 
+def _agent_fallback_error(exc: Exception) -> bool:
+    # A malformed tool call (400) is a model failure, not a request bug, so the next model may succeed.
+    body = getattr(exc, "body", None)
+    code = getattr(exc, "code", None) or (body.get("code") if isinstance(body, dict) else None)
+    return _vision_fallback_error(exc) or code in get_settings().llm.agent_fallback_codes
+
+
 class LLMClient:
     def __init__(self, quota: QuotaGuard | None = None) -> None:
         self.settings = get_settings()
@@ -179,6 +200,7 @@ class LLMClient:
         upload: bool = False,
         count: int = 1,
         retry: bool = True,
+        fallback_from: str | None = None,
     ):
         cfg = self.settings.llm
 
@@ -200,14 +222,18 @@ class LLMClient:
         )
         for attempt in retry:
             with attempt:
-                self.quota.reserve(kind, upload=upload, count=count)
                 with log.span(
                     {"llm": "LLM", "embed": "EMBED", "vlm": "VLM"}[kind],
                     "provider call",
                     provider="groq" if model.startswith("groq/") else "gemini",
                     model=model,
                     purpose=purpose,
+                    attempt=attempt.retry_state.attempt_number,
+                    **({"fallback_from": fallback_from} if fallback_from else {}),
                 ):
+                    # Reserving inside the span lets the quota headroom be stored on the call it paid for.
+                    self.quota.reserve(kind, upload=upload, count=count)
+                    log.attrs(role={"llm": "agent", "vlm": "vision", "embed": "embedding"}[kind])
                     return function()
 
     def chat(self, messages: list[dict[str, str]], purpose: str = "answer") -> str:
@@ -223,8 +249,10 @@ class LLMClient:
                     model,
                     purpose,
                     lambda selected=model: self._chat(selected, masked),
+                    fallback_from=chain[position - 1] if position else None,
                 )
             except (groq.APIError, errors.APIError, TimeoutError, QuotaExceeded) as exc:
+                log.trace(fallback_used=True)
                 log.step(
                     "LLM",
                     "fallback",
@@ -249,7 +277,8 @@ class LLMClient:
                 temperature=self.settings.models.temperature,
                 timeout=self.settings.llm.timeout_seconds,
             )
-            self._usage(result, model, 'llm')
+            self._usage(result, model, 'llm', "\n".join(item["content"] for item in messages))
+            log.io(input=messages, output=result.choices[0].message.content)
             return result.choices[0].message.content or ""
         if provider != "gemini":
             raise ValueError("Unsupported configured chat provider")
@@ -273,11 +302,12 @@ class LLMClient:
                 temperature=self.settings.models.temperature,
             ),
         )
-        self._usage(result, model, 'llm')
+        self._usage(result, model, 'llm', "\n".join(item["content"] for item in messages))
+        log.io(input=messages, output=result.text)
         return result.text or ""
 
-    def _usage(self, result, model='scripted', kind='llm') -> None:
-        record_usage(result, model, kind)
+    def _usage(self, result, model='scripted', kind='llm', prompt='') -> None:
+        record_usage(result, model, kind, prompt=prompt)
 
     def vision(
         self,
@@ -324,6 +354,7 @@ class LLMClient:
                             selected, image, mime_type, mask_text(prompt), timeout
                         ),
                         retry=False,
+                        fallback_from=chain[position - 1] if position else None,
                     )
                     try:
                         parsed = parse_vision_json(text)
@@ -364,6 +395,7 @@ class LLMClient:
             except Exception as exc:
                 if not _vision_fallback_error(exc):
                     raise
+                log.trace(fallback_used=True)
                 log.step(
                     "VLM",
                     "fallback",
@@ -409,7 +441,8 @@ class LLMClient:
                 timeout=timeout,
                 response_format={"type": "json_object"},
             )
-            self._usage(result, model, 'vlm')
+            self._usage(result, model, 'vlm', prompt)
+            log.io(input=prompt, output=result.choices[0].message.content)
             return result.choices[0].message.content or ""
         result = self._gemini.models.generate_content(
             model=model.removeprefix("gemini/"),
@@ -419,7 +452,8 @@ class LLMClient:
                 response_mime_type="application/json",
             ),
         )
-        self._usage(result, model, 'vlm')
+        self._usage(result, model, 'vlm', prompt)
+        log.io(input=prompt, output=result.text)
         return result.text or ""
 
     def embed(
@@ -427,19 +461,27 @@ class LLMClient:
     ) -> list[list[float]]:
         if not texts:
             return []
-        result = self._attempt(
-            "embed",
-            self.settings.models.embed,
-            "embedding",
-            lambda: self._gemini.models.embed_content(
+        def call():
+            contents = [mask_text(text) for text in texts]
+            result = self._gemini.models.embed_content(
                 model=self.settings.models.embed,
-                contents=[mask_text(text) for text in texts],
+                contents=contents,
                 config=types.EmbedContentConfig(
                     http_options=self._http_options(),
                     output_dimensionality=self.settings.models.embed_dims,
                     task_type="RETRIEVAL_QUERY" if query else "RETRIEVAL_DOCUMENT",
                 ),
-            ),
+            )
+            # The embedding API reports no token count, so cost uses a flagged estimate; totals shown to users exclude it.
+            log.usage(self.settings.models.embed, estimate_tokens(" ".join(contents)), 0, estimated=True)
+            log.attrs(input_count=len(texts), is_query=query)
+            return result
+
+        result = self._attempt(
+            "embed",
+            self.settings.models.embed,
+            "embedding",
+            call,
             upload=upload,
             count=len(texts),
             retry=False,

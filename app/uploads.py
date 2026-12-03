@@ -29,6 +29,7 @@ class UploadService:
         if not owner_key or owner_key == "bank":
             raise ValueError(cfg.knowledge["messages"]["inaccessible"])
         if len(content) > cfg.uploads["max_mb"] * 1024 * 1024:
+            log.trace(limits_hit=['uploads.max_mb'])
             raise InvalidFile(cfg.knowledge["parsing"]["too_large_error"])
         safe_name = Path(filename.replace("\\", "/")).name
         if (
@@ -52,6 +53,7 @@ class UploadService:
             if not self.store.reserve(
                 owner_key, "uploads_count", 1, cfg.uploads["max_files_per_session"]
             ):
+                log.trace(limits_hit=['uploads.max_files_per_session'])
                 raise ValueError(cfg.knowledge["messages"]["upload_limit"])
         except Exception:
             path.unlink(missing_ok=True)
@@ -91,11 +93,13 @@ class UploadService:
             {"session_id": owner_key},
             {"$addToSet": {"attachments": attachment, 'uploads': doc['doc_id']}},
         )
+        log.trace(files_uploaded=1, docs=[doc["doc_id"]], filenames=[safe_name])
         log.step("UPLOAD", "accepted", attachment=attachment["id"], size=len(content))
         return attachment
 
     def process(self, owner_key: str, attachment_id: str, *, defer_embeddings=False):
         document = self._owned(owner_key, attachment_id)
+        log.trace(docs=[document["doc_id"]], filenames=[document["filename"]])
         self._status(document, "Processing")
         try:
             result = self.pipeline.ingest(
@@ -114,9 +118,11 @@ class UploadService:
             log.upload_details(parser=document['mime'], ocr_pages=result.get('counts', {}).get('ocr_pages', 0),
                                vlm_pages=result.get('counts', {}).get('vlm_pages', 0), embed_chunks=result.get('counts', {}).get('chunks', 0))
             document = self.store.one("documents", {"doc_id": document["doc_id"]})
+            log.trace(ingest_status=status)
             self._status(document, status, result.get("warnings", []))
             return document["attachment"]
         except QuotaExceeded:
+            log.trace(ingest_status="Processing", limits_hit=["quotas.embed_requests_per_day"])
             self._status(
                 document,
                 "Processing",
@@ -124,6 +130,7 @@ class UploadService:
             )
             return document["attachment"]
         except Exception as exc:
+            log.trace(ingest_status="Failed", error_summary=type(exc).__name__)
             self._status(
                 document,
                 "Failed",
@@ -278,6 +285,8 @@ class UploadService:
         """Delete owner-scoped content, retaining only audit and process accounting."""
         if not owner or owner == 'bank':
             raise ValueError('A customer session is required')
+        # Deleting chat data must not delete its trace: only the obs session row learns that it ended.
+        log.session_end(owner, 'idle_timeout')
         counts = {}
         documents = self.store.find('documents', {'owner_key': owner})
         for document in documents:

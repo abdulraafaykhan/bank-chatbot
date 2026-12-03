@@ -10,6 +10,11 @@ from rich.table import Table
 from app.db import get_db, close_db
 from app.ingest.store import Store
 
+OBS_PURPOSES = {
+    'obs_traces': 'Observability: one per turn, ingestion job or script run', 'obs_spans': 'Observability: timed steps of each trace',
+    'obs_events': 'Observability: stored terminal log lines', 'obs_sessions': 'Observability: per-session summary',
+    'obs_config_snapshots': 'Observability: config at startup',
+}
 PURPOSES = {
     'users': 'Customer identities', 'accounts': 'Account balances and status',
     'cards': 'Cards, status and last four digits', 'transactions': 'Account ledger',
@@ -46,9 +51,10 @@ def run(argv=None, *, store=None, console=None, database=None):
         database = database if database is not None else get_db()
         names = database.list_collection_names()
         if args.command == 'summary':
-            table(console, 'Collections', ['Collection', 'Rows', 'Purpose'], [(name, store.count(name, {}), PURPOSES.get(name, 'UNKNOWN')) for name in sorted(set(names) | set(PURPOSES))])
+            table(console, 'Collections', ['Collection', 'Rows', 'Purpose'], [(name, store.count(name, {}), PURPOSES.get(name) or OBS_PURPOSES.get(name, 'UNKNOWN')) for name in sorted(set(names) | set(PURPOSES))])
         else:
-            unknown = sorted(set(names) - set(PURPOSES))
+            # obs_* data has its own retention and is never an "unknown" collection (CLAUDE.md rule 12).
+            unknown = sorted(set(names) - set(PURPOSES) - set(OBS_PURPOSES))
             table(console, 'Unknown collections', ['Collection', 'Rows', 'Action'], [(name, store.count(name, {}), 'delete' if args.yes else 'keep (use --yes to delete)') for name in unknown])
             if args.yes:
                 for name in unknown:

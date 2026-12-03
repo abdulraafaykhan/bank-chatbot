@@ -23,7 +23,7 @@ _ocr_lock = Lock()
 def ocr_engine():
     from rapidocr_onnxruntime import RapidOCR
 
-    with log.span("OCR", "initialize RapidOCR"):
+    with log.span("OCR", "initialize RapidOCR", type="ocr_init"):
         return RapidOCR()
 
 
@@ -31,7 +31,10 @@ def run_ocr(image: Image.Image):
     with log.span("OCR", "RapidOCR", width=image.width, height=image.height):
         with _ocr_lock:
             blocks, _ = ocr_engine()(np.asarray(image.convert("RGB")))
-    return blocks or []
+        blocks = blocks or []
+        # Same hash recipe as ImageCascade.extract, so the span links to the cache and extraction rows.
+        log.attrs(engine=get_settings().ocr["engine"], image_hash=digest(f"{image.size}|".encode() + image.tobytes())[:8], blocks=len(blocks), chars=sum(len(block[1]) for block in blocks), avg_confidence=round(sum(float(block[2]) for block in blocks) / len(blocks), 4) if blocks else 0)
+    return blocks
 
 
 def ocr_lines(blocks):
@@ -445,6 +448,9 @@ class ImageCascade:
         result["cache_version"] = settings["cache_version"]
         result['extraction_id'] = extraction_id
         comparison = compare_extraction(response.get('raw_structured', response.get('structured')), result.get('structured'), blocks, result['method'] == 'vlm')
+        if result['method'] == 'vlm':
+            with log.span('OCR', 'compare with VLM', type='vlm_compare', crop_type=result['classification'], agrees_with_ocr={'agree': True, 'disagree': False}.get(comparison['status'])):
+                log.attrs(extraction_id=extraction_id, model=response.get('model'), ocr_chars=len(text), vlm_chars=len(response.get('text', '')), compare_status=comparison['status'], agreed_count=comparison['agreed_count'], disagreed_count=comparison['disagreed_count'], flags=result['flags'], image_hash=key[:8])
         record = {**query, 'extraction_id': extraction_id, 'doc_id': doc_id, 'namespace': namespace or ('bank' if owner_key == 'bank' else 'user'), 'filename': filename, 'page': page, 'bbox': bbox, 'kind': result['classification'] if result['classification'] in {'table', 'form', 'screenshot', 'paragraph', 'handwriting'} else 'screenshot', 'ocr': {'ran': bool(blocks), 'avg_confidence': sum(float(block[2]) for block in blocks) / len(blocks) if blocks else 0, 'text': mask_text(text), 'blocks': [{'text': mask_text(block[1]), 'conf': float(block[2]), 'bbox': np.asarray(block[0]).tolist()} for block in blocks]}, 'vlm': {'ran': result['method'] == 'vlm', 'why_ran': why_ran, 'model': response.get('model', getattr(cfg.models, f'vlm_{mode}')) if response else None, 'text': mask_text(response.get('raw_text', response.get('text', ''))), 'structured': result.get('structured'), 'confidence': result['confidence'] if result['method'] == 'vlm' else None}, 'compare': comparison, 'selected_source': source if source in {'ocr', 'vlm'} else 'none', 'selected_reason': 'VLM selected; OCR validation flags retained' if source == 'vlm' and result['flags'] else 'VLM selected; OCR verifies numbers' if source == 'vlm' else 'Local OCR selected' if source == 'ocr' else 'Decorative image skipped', 'flags': result['flags'], 'needs_review': result['needs_review'], "result": result, "created_at": utcnow(), 'expires_at': None}
         if owner_key != "bank":
             record["expires_at"] = utcnow() + timedelta(

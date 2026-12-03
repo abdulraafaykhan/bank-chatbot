@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, post, clientId, fileURL, safeText } from './api.js';
+import { api, post, clientId, fileURL, releaseTab, safeText } from './api.js';
 import { Cards, Reply } from './components.jsx';
 import ui from '../../config/ui.json';
 import './style.css';
@@ -9,7 +9,7 @@ import './style.css';
 function App() {
   const [session, setSession] = useState(null), [turns, setTurns] = useState([]);
   const [text, setText] = useState(''), [pending, setPending] = useState([]);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [preview, setPreview] = useState(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [preview, setPreview] = useState(null), [blocked, setBlocked] = useState(false);
   const input = useRef(), bottom = useRef(), requests = useRef(new Map());
   const queue = useRef([]), active = useRef(null), generation = useRef(0), removed = useRef(new Set()), uploads = useRef(new Map()), blobURLs = useRef(new Set());
   const limits = session?.upload_limits;
@@ -17,29 +17,37 @@ function App() {
     if (err.code !== 'SESSION_EXPIRED') return false;
     await start(true); setError(err.message); return true;
   }
+  // Another page holds the chat: say so and offer a takeover instead of leaving Send silently dead.
+  function lost(err) {
+    const second = err.status === 409 && err.message === ui.second_tab;
+    if (second) { setError(err.message); setBlocked(true); }
+    return second;
+  }
   const event = (name, detail = {}) => { const version = generation.current; if (session) post('/ui-event', { session_id: session.session_id, event: name, detail }).catch(err => { if (version === generation.current && err.code === 'SESSION_EXPIRED') expired(err); }); };
 
-  async function start(newChat = false) {
+  async function start(newChat = false, takeOver = false) {
     const version = ++generation.current;
+    setBlocked(false);
     active.current?.controller.abort(); active.current = null; queue.current = [];
     setBusy(false);
     if (newChat) { setSession(null); setTurns([]); setPending([]); setPreview(null); setText(''); requests.current.clear(); removed.current.clear(); uploads.current.clear(); for (const url of blobURLs.current) URL.revokeObjectURL(url); blobURLs.current.clear(); }
     setError('');
     try {
-      const state = await post('/session', { client_id: clientId, new_chat: newChat });
+      const state = await post('/session', { client_id: clientId, new_chat: newChat, take_over: takeOver });
       const restored = await api('/session');
       if (version !== generation.current) return;
       setSession({ ...state, ...restored }); setTurns(restored.history);
       if (newChat) requests.current.clear();
       setPending(restored.attachments.filter(card => !restored.history.some(turn => turn.attachments.some(sent => sent.id === card.id))));
-    } catch (err) { if (version === generation.current) setError(err.message); }
+    } catch (err) { if (version === generation.current && !lost(err)) setError(err.message); }
   }
   useEffect(() => { start(); }, []);
+  useEffect(() => { window.addEventListener('pagehide', releaseTab); return () => window.removeEventListener('pagehide', releaseTab); }, []);
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [turns, busy, pending]);
   useEffect(() => {
     if (!session) return;
     const version = generation.current;
-    const timer = setInterval(() => api('/session').then(state => { if (version === generation.current) setSession(old => ({ ...old, ...state })); }).catch(err => { if (version === generation.current) expired(err); }), ui.heartbeat_ms);
+    const timer = setInterval(() => api('/session').then(state => { if (version === generation.current) setSession(old => ({ ...old, ...state })); }).catch(err => { if (version === generation.current && !lost(err)) expired(err); }), ui.heartbeat_ms);
     return () => clearInterval(timer);
   }, [session?.session_id]);
 
@@ -128,7 +136,7 @@ function App() {
       setTurns(old => old.map(item => item.id === job.turn.id ? { ...item, attachments: cards, response, sending: false, queued: false } : item));
       setSession(old => ({ ...old, ...response })); requests.current.delete(job.turn.id);
     } catch (err) {
-      if (valid() && !await expired(err)) setTurns(old => old.map(item => item.id === job.turn.id ? { ...item, failed: err.message, sending: false, queued: false } : item));
+      if (valid()) { lost(err); if (!await expired(err)) setTurns(old => old.map(item => item.id === job.turn.id ? { ...item, failed: err.message, sending: false, queued: false } : item)); }
     } finally {
       if (active.current === running) { active.current = null; setBusy(false); pump(); }
     }
@@ -158,7 +166,7 @@ function App() {
       {busy && <p className="status" role="status">{ui.thinking}</p>}<div ref={bottom} />
     </section>
     <footer onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); event('drop'); if (session) attach(Array.from(e.dataTransfer.files)); }}>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error}{blocked && <> <button type="button" onClick={() => start(false, true)}>{ui.use_here}</button></>}</p>}
       {!!session?.attachments?.length && <details onToggle={e => event('files_toggle', { open: e.currentTarget.open })}><summary>{ui.files}</summary>{session.attachments.map(card => <div className="document" key={card.id}><button onClick={() => open(card)}>{card.name} · {card.status}</button><button onClick={() => remove(card)} aria-label={`${ui.delete} ${card.name}`}>{ui.delete}</button></div>)}</details>}
       {session?.auth_state === 'AWAITING_OTP' && <p className="hint">{ui.otp_note}</p>}
       <Cards cards={pending} removable onOpen={open} onRemove={remove} />

@@ -23,7 +23,7 @@ class TokenMeter:
             if session_id not in self._sessions:
                 self._sessions[session_id] = {key: int(saved.get(key, 0)) for key in empty()}
 
-    def add(self, session_id, model, kind, input_tokens, output_tokens, *, cached=False):
+    def add(self, session_id, model, kind, input_tokens, output_tokens, *, cached=False, estimated=False):
         values = {'in': 0 if cached else int(input_tokens or 0), 'out': 0 if cached else int(output_tokens or 0), 'calls': 1}
         values['total'] = values['in'] + values['out']
         session_id = session_id or 'background'
@@ -37,7 +37,9 @@ class TokenMeter:
                 for key in values:
                     request[key] += values[key]
             self.events.append({'session_id': session_id, 'model': model, 'kind': kind, 'cached': cached, **values})
-            from app.log import request_context, span_stack
+            from app.log import log, request_context, span_stack
+            # The span that made the call owns the usage; ancestors only get the running totals below.
+            log.usage(model, values['in'], values['out'], estimated=estimated and not cached, cached=cached)
             trace = request_context.get()
             if trace is not None:
                 trace.setdefault('tokens', empty())

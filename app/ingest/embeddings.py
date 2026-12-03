@@ -11,7 +11,7 @@ from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_expo
 from app.config import ROOT, get_settings
 from app.ingest.models import digest, utcnow
 from app.llm import FakeLLM, LLMClient, _retryable
-from app.log import log, mask_text
+from app.log import log, mask_text, traced
 
 _pace_lock = Lock()
 _next_request = 0.0
@@ -21,6 +21,7 @@ class Embeddings:
     def __init__(self, store, llm=None, *, pace=True):
         self.store, self.llm, self.pace = store, llm, pace
 
+    @traced('EMBED', 'embed texts', type='embed_batch')
     def embed(self, texts: list[str], *, query=False, upload=False):
         global _next_request
         cfg = get_settings()
@@ -43,6 +44,7 @@ class Embeddings:
                 vector = None
                 pending.setdefault(key, (safe, disk))
             results.append((key, vector))
+        log.attrs(model=cfg.models.embed, input_count=len(texts), cache_hits=sum(vector is not None for _, vector in results), is_query=query)
         missing = list(pending)
         size = cfg.knowledge["embedding"]["batch_size"]
         new = {}

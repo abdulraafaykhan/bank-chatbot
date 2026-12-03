@@ -22,6 +22,7 @@ class SessionBody(BaseModel):
     client_id: str = Field(min_length=1, max_length=get_settings().ui['identifier_chars'])
     session_id: str | None = None
     new_chat: bool = False
+    take_over: bool = False
 
 
 class ChatBody(SessionBody):
@@ -52,7 +53,7 @@ class API:
         self.chat, self.uploads, self.store = chat, uploads, chat.store
         self.router = APIRouter(prefix="/api")
         for path, method, endpoint in [
-            ("/session", "POST", self.session), ("/session", "GET", self.restore),
+            ("/session", "POST", self.session), ("/session", "GET", self.restore), ("/session/release", "POST", self.release),
             ("/chat", "POST", self.turn), ("/upload", "POST", self.upload),
             ("/upload/{attachment_id}", "GET", self.status), ("/upload/{attachment_id}", "DELETE", self.delete),
             ("/files/{attachment_id}", "GET", self.file), ("/ui-event", "POST", self.event),
@@ -73,9 +74,16 @@ class API:
         if not file:
             client = client_id or request.headers.get(cfg["client_header"]) or request.query_params.get("client_id")
             if client != session.get("client_id"):
-                raise APIError("second_tab", "second_tab", 409)
+                self.blocked("request", client, session)
             self.store.patch("sessions", {"session_id": cookie}, {"$set": {"last_seen": utcnow(), **({'last_active_at': utcnow()} if touch else {})}})
         return session
+
+    @staticmethod
+    def blocked(where, client, owner):
+        # Random tab IDs are not personal data; logging both sides shows which page holds the chat.
+        age = utcnow() - owner["last_seen"] if owner.get("last_seen") else None
+        log.step("SESSION", "second tab blocked", where=where, tab=(client or "")[:8], owner=(owner.get("client_id") or "")[:8], owner_idle_seconds=None if age is None else round(age.total_seconds()))
+        raise APIError("second_tab", "second_tab", 409)
 
     def attachment(self, session_id, attachment_id):
         try:
@@ -110,20 +118,30 @@ class API:
         if previous and (previous['expires_at'] <= now or now - previous.get('last_active_at', now) >= timedelta(minutes=get_settings().session['idle_minutes'])):
             self.uploads.expire_session(cookie)
             previous = None
-        if body.new_chat and previous and previous.get("client_id") != body.client_id:
-            raise APIError("second_tab", "second_tab", 409)
+        if body.new_chat and previous and previous.get("client_id") != body.client_id and not body.take_over:
+            self.blocked("new_chat", body.client_id, previous)
+        if body.new_chat and previous:
+            log.session_end(previous["session_id"], "closed")
         sid = None if body.new_chat else cookie
         row = self.store.one("sessions", {"session_id": sid}) if sid else None
-        if row and row.get("client_id") and row.get("client_id") != body.client_id and row.get("last_seen", now) + timedelta(seconds=cfg["tab_idle_seconds"]) > now:
-            raise APIError("second_tab", "second_tab", 409)
+        if row and row.get("client_id") and row.get("client_id") != body.client_id and row.get("last_seen", now) + timedelta(seconds=cfg["tab_idle_seconds"]) > now and not body.take_over:
+            self.blocked("session", body.client_id, row)
         session = self.chat.sessions.load(sid)
-        # Claim atomically so simultaneous opening tabs cannot both become owners.
-        claimed = self.store.patch("sessions", {"session_id": session["session_id"], "$or": [{"client_id": {"$exists": False}}, {"client_id": body.client_id}, {"last_seen": {"$lte": now - timedelta(seconds=cfg["tab_idle_seconds"])}}]}, {"$set": {"client_id": body.client_id, "last_seen": now}})
+        # Claim atomically so simultaneous opening tabs cannot both become owners; take_over is the customer's
+        # own choice in a blocked tab and needs the same-site session cookie, so it grants nothing new.
+        guard = {} if body.take_over else {"$or": [{"client_id": {"$exists": False}}, {"client_id": body.client_id}, {"last_seen": {"$lte": now - timedelta(seconds=cfg["tab_idle_seconds"])}}]}
+        claimed = self.store.patch("sessions", {"session_id": session["session_id"], **guard}, {"$set": {"client_id": body.client_id, "last_seen": now}})
         if not claimed.modified_count and session.get("client_id") != body.client_id:
-            raise APIError("second_tab", "second_tab", 409)
+            self.blocked("claim", body.client_id, session)
         response.set_cookie(cfg["cookie_name"], session["session_id"], httponly=True, samesite="strict", secure=request.url.scheme == "https", max_age=get_settings().session["expires_hours"] * 3600)
-        log.step("SESSION", "restore" if row else "create", session=session["session_id"])
+        log.step("SESSION", "restore" if row else "create", session=session["session_id"], tab=body.client_id[:8], take_over=body.take_over)
         return self.snapshot(session)
+
+    def release(self, body: SessionBody, request: Request):
+        cfg = get_settings().ui
+        # Expire rather than clear the claim: a reload sends this too, and the reloaded tab must keep ownership.
+        self.store.patch("sessions", {"session_id": request.cookies.get(cfg["cookie_name"]), "client_id": body.client_id}, {"$set": {"last_seen": utcnow() - timedelta(seconds=cfg["tab_idle_seconds"])}})
+        return {"ok": True}
 
     def restore(self, request: Request):
         session = self.owned(request)
@@ -175,6 +193,7 @@ class API:
 
     async def _metered_upload(self, request, file, session_id, client_id):
         self.owned(request, session_id, client_id, touch=True)
+        log.trace(session_id=session_id)
         cfg = get_settings()
         content = await file.read(cfg.uploads["max_mb"] * 1024 * 1024 + cfg.ui["upload_read_extra_bytes"])
         log.step("UPLOAD", "received", name=file.filename, bytes=len(content))

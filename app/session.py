@@ -13,7 +13,7 @@ from app.ingest.models import utcnow
 from app.ingest.store import Store
 from app.log import mask_text
 from app.rag import envelope
-from app.log import log
+from app.log import log, traced
 
 
 def verify_otp(code, auth, *, now=None):
@@ -83,6 +83,7 @@ class Sessions:
             return envelope('LOCKED', display=cfg.messages['auth']['locked'].format(minutes=cfg.auth['lock_minutes']))
         return None
 
+    @traced('AUTH', 'start verification', type='auth', step='start')
     def start(self, session, *, resend=False):
         cfg, auth = get_settings(), session['auth']
         if auth.get('locked_until', utcnow()) > utcnow():
@@ -104,6 +105,7 @@ class Sessions:
         self.audit(session, 'otp_sent')
         return envelope('OTP_SENT', display=cfg.messages['auth']['otp_sent'])
 
+    @traced('AUTH', 'verify otp', type='auth', step='otp_verify')
     def otp(self, session, code):
         cfg, auth = get_settings(), session['auth']
         if auth.get('locked_until', utcnow()) > utcnow():

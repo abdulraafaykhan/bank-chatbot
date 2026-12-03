@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from uuid import uuid4
 import re
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from threading import Lock
 from time import perf_counter
@@ -17,7 +17,9 @@ from typing import Any
 from rich.console import Console
 from rich.text import Text
 
+from app import obs
 from app.config import ROOT, get_settings
+from app.usage import session_context
 
 AREAS = dict(
     zip(
@@ -159,13 +161,68 @@ class AppLog:
             state['path'] = value
         self.step('API', 'path selected', path=value, why=reason)
 
+    def trace(self, **fields):
+        """Trace-level facts for obs_traces; lists extend and dicts merge so several call sites can add to one turn."""
+        state = request_context.get()
+        if state is None:
+            return
+        extra = state['obs']
+        for key, value in fields.items():
+            current = extra.get(key)
+            if isinstance(value, list):
+                extra[key] = [*(current or []), *[item for item in value if item not in (current or [])]]
+            elif isinstance(value, dict) and isinstance(current, dict):
+                current.update(value)
+            else:
+                extra[key] = value
+
+    def trace_inc(self, name, amount=1):
+        state = request_context.get()
+        if state is not None:
+            state['obs'][name] = state['obs'].get(name, 0) + amount
+
+    def annotate(self, **kv):
+        """Add attributes to the open span; they print on its terminal line and are stored."""
+        stack = span_stack.get()
+        if stack:
+            stack[-1]['attributes'].update(kv)
+
+    def attrs(self, **kv):
+        """Stored-only span attributes (scores, hit lists, tool args) that would only clutter the terminal."""
+        stack = span_stack.get()
+        if stack:
+            stack[-1]['obs'].update(kv)
+
+    def io(self, *, input=None, output=None):
+        self.attrs(input=input, output=output)
+
+    def usage(self, model, tokens_in, tokens_out, *, estimated=False, cached=False):
+        stack = span_stack.get()
+        if not stack:
+            return
+        current = stack[-1]['usage']
+        if current is None:
+            stack[-1]['usage'] = {'model': model, 'in': tokens_in, 'out': tokens_out, 'estimated': estimated, 'cached': cached}
+        else:
+            current.update({'in': current['in'] + tokens_in, 'out': current['out'] + tokens_out, 'estimated': current['estimated'] or estimated, 'cached': current['cached'] and cached})
+
+    def session_end(self, session_id, reason):
+        obs.end_session(session_id, reason)
+
     @contextmanager
     def request(self, kind, request_id=None):
-        state = {'id': request_id or 'r-' + uuid4().hex[:4], 'path': 'upload' if kind.endswith('upload') else 'agent', 'spans': [], 'upload': {}, 'tokens': {'in': 0, 'out': 0, 'total': 0, 'calls': 0}}
+        rid = request_id or 'r-' + uuid4().hex[:4]
+        # The terminal id stays short; the stored id adds a suffix so it is unique across days.
+        state = {'id': rid, 'trace_id': f'{rid}-{uuid4().hex[:8]}', 'started_at': datetime.now(timezone.utc), 'obs': {}, 'path': 'upload' if kind.endswith('upload') else 'agent', 'spans': [], 'upload': {}, 'tokens': {'in': 0, 'out': 0, 'total': 0, 'calls': 0}}
+        if session_context.get():
+            state['obs']['session_id'] = session_context.get()
         token = request_context.set(state)
         started = perf_counter()
         try:
             yield state
+        except Exception as exc:
+            state['obs'].setdefault('error_summary', type(exc).__name__)
+            raise
         finally:
             spans = state['spans']
             def total(area):
@@ -195,6 +252,7 @@ class AppLog:
                     tree(span['span_id'], prefix + ('   ' if last else '│  '))
             tree()
             self.step('API', line, **state['tokens'])
+            obs.finish_trace(state, kind, duration * 1000)
             request_context.reset(token)
 
     def upload_details(self, **fields):
@@ -235,6 +293,7 @@ class AppLog:
                 style=AREAS.get(area, "white"),
             )
             )
+            obs.record_event(level, area, action, fields, stamp)
         logger.log(
             getattr(logging, level),
             json.dumps(
@@ -259,9 +318,11 @@ class AppLog:
             frame = frame.f_back
         module = kv.pop('module', frame.f_globals.get('__name__', '') if frame else '')
         function = kv.pop('function', frame.f_code.co_qualname if frame else '')
+        kind = kv.pop('type', None)
         stack = span_stack.get()
         state = request_context.get()
-        entry = {'trace_id': state['id'] if state else None, 'span_id': uuid4().hex[:12], 'parent_span_id': stack[-1]['span_id'] if stack else None, 'name': action, 'area': area, 'module': module, 'function': function, 'start_time': datetime.now().astimezone().isoformat(), 'duration_ms': 0, 'status': 'ok', 'attributes': dict(kv)}
+        # 'type' is the stored span type (docs/08 section 3); 'obs' holds stored-only attributes, 'usage' the tokens this span reported.
+        entry = {'trace_id': state['trace_id'] if state else None, 'span_id': uuid4().hex[:12], 'parent_span_id': stack[-1]['span_id'] if stack else None, 'name': action, 'area': area, 'module': module, 'function': function, 'start_time': datetime.now().astimezone().isoformat(), 'duration_ms': 0, 'status': 'ok', 'attributes': dict(kv), 'type': kind, 'obs': {}, 'usage': None, 'error': None}
         if state is not None:
             state['spans'].append(entry)
         token = span_stack.set((*stack, entry))
@@ -269,34 +330,43 @@ class AppLog:
             yield entry['attributes']
         except Exception as exc:
             entry['status'] = 'error'
+            entry['error'] = {'type': type(exc).__name__, 'message': str(exc)}
             entry['attributes'].update(error=type(exc).__name__, reason='operation failed; see exception type')
             raise
         finally:
             entry['duration_ms'] = round((perf_counter() - started) * 1000, 3)
             entry['status'] = entry['attributes'].pop('status', entry['status'])
             self.step(area, module + '.' + function, name=action, status=entry['status'], ms=entry['duration_ms'], **entry['attributes'], level='DEBUG' if area == 'DB' else 'ERROR' if entry['status'] == 'error' else 'INFO')
-            self._configure().debug(json.dumps({'type': 'span', **{key: value for key, value in entry.items() if key != 'attributes'}, 'attributes': mask_payload(entry['attributes'])}, ensure_ascii=False))
+            self._configure().debug(json.dumps({'type': 'span', **{key: value for key, value in entry.items() if key not in {'attributes', 'obs', 'usage', 'error', 'type'}}, 'attributes': mask_payload(entry['attributes'])}, ensure_ascii=False))
+            obs.record_span(entry)
             span_stack.reset(token)
 
 
 log = AppLog()
 
 
-def traced(area: str, action: str):
+def _envelope_code(result):
+    # Tool-style envelopes carry the outcome (OTP_SENT, NEEDS_MORE_INFO ...) that auth and flow spans report.
+    if isinstance(result, dict) and 'code' in result:
+        log.attrs(envelope_code=result['code'])
+    return result
+
+
+def traced(area: str, action: str, **kv):
     def decorate(function):
         if inspect.iscoroutinefunction(function):
 
             @functools.wraps(function)
             async def async_wrapper(*args, **kwargs):
-                with log.span(area, action, module=function.__module__, function=function.__qualname__):
-                    return await function(*args, **kwargs)
+                with log.span(area, action, module=function.__module__, function=function.__qualname__, **kv):
+                    return _envelope_code(await function(*args, **kwargs))
 
             return async_wrapper
 
         @functools.wraps(function)
         def wrapper(*args, **kwargs):
-            with log.span(area, action, module=function.__module__, function=function.__qualname__):
-                return function(*args, **kwargs)
+            with log.span(area, action, module=function.__module__, function=function.__qualname__, **kv):
+                return _envelope_code(function(*args, **kwargs))
 
         return wrapper
 

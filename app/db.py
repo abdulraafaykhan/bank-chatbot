@@ -101,6 +101,36 @@ def normal_indexes() -> dict[str, list[tuple[list[tuple[str, int]], dict]]]:
     }
 
 
+def obs_indexes() -> dict[str, list[tuple[list[tuple[str, int]], dict]]]:
+    """Observability indexes; kept out of index_status so a missing one never blocks startup or a chat turn."""
+    expire = {"expireAfterSeconds": get_settings().observability.retention_days * 86400}
+    return {
+        "obs_traces": [
+            ([("trace_id", ASCENDING)], {"unique": True}),
+            ([("session_id", ASCENDING), ("started_at", ASCENDING)], {}),
+            ([("started_at", ASCENDING)], expire),
+            ([("status", ASCENDING), ("started_at", ASCENDING)], {}),
+        ],
+        "obs_spans": [
+            ([("trace_id", ASCENDING)], {}),
+            ([("type", ASCENDING), ("started_at", ASCENDING)], {}),
+            ([("started_at", ASCENDING)], expire),
+        ],
+        "obs_events": [
+            ([("trace_id", ASCENDING), ("at", ASCENDING)], {}),
+            ([("at", ASCENDING)], expire),
+        ],
+        "obs_sessions": [
+            ([("session_id", ASCENDING)], {"unique": True}),
+            ([("started_at", ASCENDING)], expire),
+        ],
+        "obs_config_snapshots": [
+            ([("snapshot_id", ASCENDING)], {"unique": True}),
+            ([("created_at", ASCENDING)], {}),
+        ],
+    }
+
+
 def search_models() -> list[SearchIndexModel]:
     cfg = get_settings()
     filters = ["namespace", "owner_key", "lifecycle", "doc_type", "product"]
@@ -156,7 +186,7 @@ def index_status() -> dict:
 
 
 def create_indexes() -> None:
-    for name, definitions in normal_indexes().items():
+    for name, definitions in {**normal_indexes(), **obs_indexes()}.items():
         for keys, options in definitions:
             with log.span("DB", "create index", collection=name, fields=keys):
                 collection(name).create_index(keys, **options)

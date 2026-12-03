@@ -68,6 +68,36 @@ class LLMOptions(BaseModel):
     vision_json_retries: int = Field(ge=0)
     retry_attempts: int = Field(gt=0)
     retry_wait_seconds: float = Field(ge=0)
+    agent_fallback_codes: list[str]
+    rate_limit_retry_attempts: int = Field(ge=0)
+    rate_limit_max_wait_seconds: float = Field(ge=0)
+    rate_limit_wait_margin_seconds: float = Field(ge=0)
+
+
+class Price(BaseModel):
+    input_usd: float = Field(ge=0)
+    output_usd: float = Field(ge=0)
+    list_input_usd: float = Field(ge=0)
+    list_output_usd: float = Field(ge=0)
+    context_window: int = Field(ge=0)
+
+
+class Observability(BaseModel):
+    enabled: bool
+    store_content: bool
+    max_payload_chars: int = Field(gt=0)
+    retention_days: int = Field(gt=0)
+    queue_size: int = Field(gt=0)
+    batch_size: int = Field(gt=0)
+    flush_seconds: float = Field(gt=0)
+    max_hits: int = Field(gt=0)
+    slow_turn_ms: int = Field(gt=0)
+    error_rate_warn: float = Field(ge=0)
+    fallback_rate_warn: float = Field(ge=0)
+    quota_warn_pct: int = Field(gt=0, le=100)
+    default_time_range: str
+    content_keys: list[str]
+    price_table: dict[str, Price]
 
 
 class Settings(BaseModel):
@@ -78,6 +108,7 @@ class Settings(BaseModel):
     database: Database
     logging: Logging
     llm: LLMOptions
+    observability: Observability
     bank: dict[str, Any]
     features: dict[str, Any]
     auth: dict[str, Any]
@@ -135,6 +166,7 @@ def load_settings(root: Path = ROOT, secrets: Secrets | None = None) -> Settings
                 raise ValueError(f"Missing prompt: {name}")
         settings = Settings(
             **values,
+            observability=_yaml(root / "config/observability.yaml"),
             secrets=credentials,
             prompts=prompts,
             messages=_yaml(root / "config/messages.yaml"),

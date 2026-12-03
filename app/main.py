@@ -1,6 +1,7 @@
 """Application factory, startup checks and production UI serving."""
 
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -9,8 +10,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from app import obs
 from app.config import ROOT, get_settings
 from app.db import close_db, index_status, ping
+from app.ingest.models import utcnow
 from app.llm import QuotaGuard
 from app.log import log
 from app.usage import shutdown_tokens
@@ -30,6 +33,14 @@ def health_checks() -> dict:
     }
 
 
+def expire_tab_claims(store) -> int:
+    stale = utcnow() - timedelta(seconds=get_settings().ui["tab_idle_seconds"])
+    rows = store.find("sessions", {"client_id": {"$exists": True}})
+    for row in rows:
+        store.patch("sessions", {"session_id": row["session_id"]}, {"$set": {"last_seen": stale}})
+    return len(rows)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
@@ -47,6 +58,12 @@ async def lifespan(app: FastAPI):
             raise RuntimeError(
                 "Required indexes are not READY; run scripts/create_indexes.py"
             )
+        # No tab survives a restart. Expiring (not clearing) each claim frees it for a new tab,
+        # while a tab that is still open keeps it on its next heartbeat.
+        freed = await run_in_threadpool(expire_tab_claims, app.state.api.store)
+        log.step("SESSION", "tab claims expired at startup", count=freed)
+        snapshot = await run_in_threadpool(obs.write_config_snapshot)
+        log.step("API", "config snapshot", snapshot=snapshot)
         from app.uploads import UploadWorker
 
         worker = UploadWorker()
@@ -57,6 +74,8 @@ async def lifespan(app: FastAPI):
             worker.stop()
     finally:
         shutdown_tokens()
+        # Drain queued observability writes before the shared Mongo client closes.
+        await run_in_threadpool(obs.writer.flush)
         close_db()
 
 
@@ -64,7 +83,9 @@ async def request_logging(request, call_next):
     if request.method == 'POST' and request.url.path in {'/api/chat', '/api/upload'}:
         # A mutable context value carries timing from threadpool endpoints to middleware.
         with log.request(request.url.path):
-            return await call_next(request)
+            response = await call_next(request)
+            log.trace(http_status=response.status_code)
+            return response
     response = await call_next(request)
     log.step('API', 'heartbeat' if request.url.path == '/api/session' and request.method == 'GET' else 'request',
              route=request.url.path, status=response.status_code, level='DEBUG')

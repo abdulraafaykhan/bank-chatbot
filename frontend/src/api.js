@@ -11,6 +11,8 @@ export async function api(path, options = {}) {
   return body;
 }
 export const post = (path, body, options = {}) => api(path, { ...options, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+// A closed tab cannot send a normal request; a beacon survives unload so the next tab can take over at once.
+export const releaseTab = () => navigator.sendBeacon('/api/session/release', new Blob([JSON.stringify({ client_id: clientId })], { type: 'application/json' }));
 export const fileURL = card => `/api/files/${card.id}`;
 export const safeText = text => text.replace(/\b(?:pin|cvv|password)(?:\s+(?:is\s+)?|\s*[:=]\s*)\S+/gi, ui.secret);
 document.title = ui.title;

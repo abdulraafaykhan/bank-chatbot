@@ -23,7 +23,7 @@ React 19 + Vite (`react@19.3.1`, `react-dom@19.3.1`, `vite@8.3.5`, `@vitejs/plug
 - Reloading the page restores the conversation and its cards from `GET /api/session`.
 
 ## API routes
-- `POST /api/session` create/restore session; returns session_id, history, attachments, auth chip state, open flow options. Registers the tab (`client_id`); a second tab gets a 409 and the UI shows "This chat is open in another tab".
+- `POST /api/session` create/restore session; returns session_id, history, attachments, auth chip state, open flow options. Registers the tab (`client_id`); a second tab gets a 409 and the UI shows "This chat is open in another tab". A claim lapses `tab_idle_seconds` (120) after the tab's last heartbeat, closing a tab releases it at once via `POST /api/session/release` (beacon on `pagehide`), and server startup expires all claims.
 - `POST /api/chat` body `{session_id, client_id, message, attachment_ids[]}` -> `{reply_markdown, citations[], options[], auth_state, flow_state, attachments[], notices[]}`
 - `POST /api/upload` multipart (one file) -> `{attachment_id, name, mime, size, kind, status}`; processing continues in the background.
 - `GET /api/upload/{attachment_id}` status poll (UI polls every 2 s while Processing).

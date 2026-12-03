@@ -135,6 +135,10 @@ llm:
   vision_json_retries: 1
   retry_attempts: 2
   retry_wait_seconds: 1
+  agent_fallback_codes: [tool_use_failed]   # provider 400 codes meaning this model failed; try the next one
+  rate_limit_retry_attempts: 2              # in-request retries when a 429 hint is short enough to wait for
+  rate_limit_max_wait_seconds: 3            # longer "try again in" hints go straight to the next model
+  rate_limit_wait_margin_seconds: 0.25
 
 money:
   symbol: "₹"

@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from rich.progress import track
 
+from app import obs
 from app.config import ROOT
 from app.db import close_db
 from app.ingest.models import DocumentMeta
@@ -48,6 +49,9 @@ if __name__ == "__main__":
     parser.add_argument("--defer-embeddings", action="store_true")
     options = parser.parse_args()
     try:
-        ingest_bank_docs(defer_embeddings=options.defer_embeddings)
+        # One script trace per run (docs/08 section 1); the queue is drained before the Mongo client closes.
+        with log.request("script:ingest_bank_docs"):
+            ingest_bank_docs(defer_embeddings=options.defer_embeddings)
     finally:
+        obs.writer.flush()
         close_db()

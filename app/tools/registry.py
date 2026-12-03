@@ -20,6 +20,8 @@ from app.uploads import UploadService
 Product = Literal[tuple(get_settings().products['products'])]
 Segment = Literal[tuple(get_settings().products['segments'])]
 _limits = get_settings().conversation['validation']
+# Envelope code to the stored tool status (docs/08 section 3); everything else counts as ok.
+TOOL_STATUS = {'INVALID_ARGUMENT': 'validation_failed', 'NOT_VERIFIED': 'blocked', 'RATE_LIMITED': 'blocked', 'LOCKED': 'blocked', 'FLOW_ACTIVE': 'blocked', 'UPSTREAM_ERROR': 'error'}
 
 
 class Args(BaseModel):
@@ -112,18 +114,31 @@ class BoundTool(BaseTool):
         self._callback, self._registry = callback, registry
 
     def invoke(self, arguments=None):
+        # One span per proposed call, including blocked and invalid ones, so a trace shows every attempt the model made.
+        with log.span('TOOL', self.name):
+            result = self._dispatch(arguments)
+            items = result.get('data', {}).get('items')
+            log.attrs(envelope_code=result['code'], status=TOOL_STATUS.get(result['code'], 'ok'), attempt=self._registry.calls,
+                      result_summary={'code': result['code'], 'items': len(items) if items is not None else None, 'display_chars': len(result.get('display', ''))})
+            log.io(input=arguments or {}, output=result)
+            return result
+
+    def _dispatch(self, arguments=None):
         registry = self._registry
         if self.name not in registry.visible():
             return envelope('NOT_VERIFIED')
+        # Some models send {"": ""} for argument-free tools; a blank key carries no information.
+        arguments = {key: value for key, value in (arguments or {}).items() if key or value not in ('', None)}
         if registry.calls >= get_settings().agent['max_tool_calls']:
+            log.trace(limits_hit=['agent.max_tool_calls'])
             return envelope('RATE_LIMITED', display=get_settings().conversation['safe']['tool_limit'])
         registry.calls += 1
         if registry.invalid.get(self.name, 0) > get_settings().agent['tool_retry']:
+            log.trace(limits_hit=['agent.tool_retry'])
             return envelope('INVALID_ARGUMENT', display=get_settings().conversation['safe']['tool_limit'])
         try:
             parsed = self.args_schema.model_validate(arguments or {})
-            with log.span('TOOL', self.name):
-                result = self._callback(**parsed.model_dump(exclude_none=True))
+            result = self._callback(**parsed.model_dump(exclude_none=True))
         except ValidationError as exc:
             result = envelope('INVALID_ARGUMENT', {'fields': [str(error['loc']) for error in exc.errors()]})
         except Exception as exc:
@@ -157,12 +172,22 @@ class BoundTool(BaseTool):
         self.result_as_answer = bool(display)
         if self._structured is not None:
             self._structured.result_as_answer = bool(display)
-        return display or json.dumps(result, ensure_ascii=False, default=str)
+        return display or json.dumps(self._model_view(result), ensure_ascii=False, default=str)
+
+    @staticmethod
+    def _model_view(result):
+        # Metadata the model never uses only costs tokens; code keeps the full items for citations and checks.
+        items = result.get('data', {}).get('items')
+        if not items:
+            return result
+        keep = get_settings().conversation['agent']['model_item_fields']
+        return {**result, 'data': {**result['data'], 'items': [{key: item[key] for key in keep if key in item} for item in items]}}
 
 
 class Registry:
-    def __init__(self, session, store, *, embeddings=None):
-        self.session, self.store, self.embeddings = session, store, embeddings
+    def __init__(self, session, store, *, embeddings=None, message=''):
+        self.session, self.store, self.embeddings, self.message = session, store, embeddings, message
+        self._has_uploads = None
         self.flows, self.sessions = Flows(store), Sessions(store)
         self.calls, self.results = 0, []
         self.invalid, self.source_count = {}, 0
@@ -176,14 +201,28 @@ class Registry:
             return '\n'.join(result['display'] for _, result in outputs)
         return None
 
+    def uploads(self):
+        # Checked once per turn: visible() runs on every tool call and must not re-query.
+        if self._has_uploads is None:
+            self._has_uploads = bool(self.files()['data']['files'])
+        return self._has_uploads
+
+    def flow_starts(self):
+        # A flow tool is offered only when this or the previous customer message names the flow, so a finished
+        # flow's history cannot pull the model back into it. The customer's reply to an offer still counts.
+        previous = [item['content'] for item in self.session.get('history', []) if item['role'] == 'user'][-1:]
+        text = ' '.join([self.message, *previous]).lower()
+        return [name + '_set_slots' for name, aliases in get_settings().conversation['flow_words'].items() if any(alias in text for alias in aliases)]
+
     def visible(self):
-        public = ['search_bank_knowledge', 'search_my_documents', 'list_my_documents', 'delete_my_documents', 'lookup_rate', 'emi_calculator', 'start_authentication', 'escalate_to_human']
+        mine = ['search_my_documents', 'list_my_documents', 'delete_my_documents'] if self.uploads() else []
+        public = ['search_bank_knowledge', *mine, 'lookup_rate', 'emi_calculator', 'start_authentication', 'escalate_to_human']
         if self.session['auth']['state'] != 'VERIFIED':
             return public
         active = self.session.get('active_flow')
         if not active:
-            return [name for name in public if name != 'start_authentication'] + ['get_balance', 'get_statement', 'get_card_info', 'chequebook_set_slots', 'debit_card_set_slots']
-        names = ['search_bank_knowledge', 'search_my_documents', 'flow_status', 'flow_cancel', active['flow'] + '_set_slots', 'escalate_to_human']
+            return [name for name in public if name != 'start_authentication'] + ['get_balance', 'get_statement', 'get_card_info', *self.flow_starts()]
+        names = ['search_bank_knowledge', *mine[:1], 'flow_status', 'flow_cancel', active['flow'] + '_set_slots', 'escalate_to_human']
         if active['status'] == 'COLLECTING':
             names += ['emi_calculator', 'lookup_rate', 'flow_summary']
         return names

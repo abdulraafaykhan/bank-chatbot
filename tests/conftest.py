@@ -10,5 +10,7 @@ def isolated_credentials(monkeypatch, request):
         for name in ("GROQ_API_KEY", "GEMINI_API_KEY", "MONGODB_URI"):
             monkeypatch.setenv(name, "unit-test-placeholder")
     get_settings.cache_clear()
+    # Only tests/test_observability.py turn capture on, with a fake sink, so no test writes to a database.
+    get_settings().observability.enabled = False
     yield
     get_settings.cache_clear()

@@ -7,7 +7,7 @@ from datetime import timedelta
 from uuid import uuid4
 from app.config import get_settings
 from app.ingest.models import digest, utcnow
-from app.log import log, mask_text
+from app.log import log, mask_text, traced
 from app.rag import envelope
 
 
@@ -33,17 +33,22 @@ class Flows:
         step = self.next_step(session)
         return envelope('OK', {'flow': active['flow'], 'status': active['status'], 'slots': active['slots'], 'options': step.get('options', []) if step else self.definition(active['flow'])['confirm_buttons']}, display=step['question'] if step else active.get('summary', ''))
 
+    @traced('FLOW', 'cancel flow', type='flow', event='cancel')
     def cancel(self, session):
         active = session.get('active_flow')
         if active and active.get('pending_token'):
             self.store.patch('pending_actions', {'token': active['pending_token']}, {'$set': {'status': 'cancelled'}})
         session['active_flow'] = None
         session.pop('postal_pin', None)
+        if active:
+            log.trace(flow_outcome={'flow': active['flow'], 'outcome': 'cancelled'})
         log.step('FLOW', 'cancel', flow=active['flow'] if active else None)
         return envelope('OK', display=get_settings().messages['flow']['cancelled'])
 
+    @traced('FLOW', 'set slots', type='flow', event='slot')
     def set_slots(self, session, name, **values):
         cfg, active = get_settings(), session.get('active_flow')
+        log.attrs(flow=name, **({'event': 'open'} if not active else {}))
         if session['auth']['state'] != 'VERIFIED':
             return envelope('NOT_VERIFIED', display=cfg.conversation['safe']['not_verified'])
         if active and active['flow'] != name:
@@ -92,9 +97,11 @@ class Flows:
             active.pop('address_draft', None)
         session['active_flow'] = active
         next_step = self.next_step(session)
+        log.attrs(slots_filled=len(slots))
         log.step('FLOW', 'step', flow=name, slot=next_step['slot'] if next_step else None)
         return self.status(session) if self.next_step(session) else self.summary(session)
 
+    @traced('FLOW', 'flow summary', type='flow', event='summary')
     def summary(self, session):
         active, cfg = session.get('active_flow'), get_settings()
         if not active:
@@ -123,6 +130,7 @@ class Flows:
         log.step('FLOW', 'summary created', flow=active['flow'])
         return envelope('OK', {'options': definition['confirm_buttons']}, display=summary)
 
+    @traced('FLOW', 'submit request', type='flow', event='submit')
     def submit(self, session):
         active, cfg = session.get('active_flow'), get_settings()
         if not active or active['status'] != 'AWAITING_CONFIRM' or session['auth']['state'] != 'VERIFIED':
@@ -155,6 +163,7 @@ class Flows:
                 return envelope('UPSTREAM_ERROR', display=cfg.messages['flow']['submitted_error'])
         session['last_submission'] = request
         session['active_flow'] = None
+        log.trace(flow_outcome={'flow': request['type'], 'outcome': 'submitted'})
         log.step('FLOW', 'submitted', flow=request['type'], reference=request['ref_no'])
         try:
             self.store.patch('pending_actions', {'token': pending['token']}, {'$set': {'status': 'confirmed', 'idempotency_key': key}})
@@ -172,6 +181,7 @@ class Flows:
         lower = text.strip().lower()
         if utcnow() - active['updated_at'] >= timedelta(minutes=cfg.flow['idle_minutes']):
             session['active_flow'] = None
+            log.trace(flow_outcome={'flow': active['flow'], 'outcome': 'expired'})
             return envelope('EXPIRED', display=cfg.messages['flow']['expired'])
         if lower in cfg.conversation['commands']['cancel']:
             return self.cancel(session)
@@ -187,8 +197,13 @@ class Flows:
         if active['status'] == 'AWAITING_CONFIRM':
             if lower in cfg.conversation['commands']['confirm']:
                 log.step('FLOW', 'confirm', flow=active['flow'])
-                return self.submit(session)
+                with log.span('FLOW', 'confirm request', type='flow', event='confirm', flow=active['flow']):
+                    result = self.submit(session)
+                    log.attrs(envelope_code=result['code'])
+                    return result
             if any(lower.startswith(word) for word in cfg.conversation['commands']['change']):
+                with log.span('FLOW', 'change request', type='flow', event='change', flow=active['flow']):
+                    pass
                 for step in self.definition(active['flow'])['steps']:
                     if step['slot'] in lower or step['slot'] == 'pages' and re.search(r'\d+', lower):
                         match = re.search(r'\d+', lower)

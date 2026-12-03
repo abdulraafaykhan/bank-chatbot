@@ -2,13 +2,14 @@
 
 import re
 from datetime import date
+from time import perf_counter
 
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.ingest.embeddings import Embeddings
 from app.ingest.store import Store
-from app.log import log
+from app.log import log, traced
 from app.llm import QuotaExceeded
 
 
@@ -50,6 +51,7 @@ def rrf(vector: list[dict], keyword: list[dict], k: int):
     ]
 
 
+@traced('RAG', 'search knowledge', type='retrieval')
 def search_knowledge(
     query: str,
     *,
@@ -96,18 +98,23 @@ def search_knowledge(
     if namespace == "user":
         from app.ingest.models import utcnow
         filters["expires_at"] = {"$gt": utcnow()}
+    # The agent writes self-contained queries and no rewrite step exists, so original and used queries match.
+    log.attrs(query_original=query, query_used=query, filters=filters, top_k=top_k)
     if not store.count("chunks", filters):
+        log.attrs(no_good_match=True, hits=[])
         return envelope(
             "NO_DOCUMENTS",
             {"items": [], "no_good_match": True},
             cfg.knowledge["messages"]["no_documents"],
         )
     embeddings = embeddings or Embeddings(store)
+    mark = perf_counter()
     try:
         vector = embeddings.embed([query], query=True)[0]
     except QuotaExceeded:
         vector = None
         log.step("RAG", "embedding quota exhausted; keyword-only retrieval")
+    embed_ms, mark = (perf_counter() - mark) * 1000, perf_counter()
     vector_filters = {key: value for key, value in filters.items() if key not in {"doc_id", "expires_at"}}
     vector_rows = store.aggregate(
         "chunks",
@@ -126,14 +133,18 @@ def search_knowledge(
             {"$set": {"vector_score": {"$meta": "vectorSearchScore"}}},
         ],
     ) if vector is not None else []
+    vector_ms, mark = (perf_counter() - mark) * 1000, perf_counter()
     keyword_rows = store.aggregate(
         "chunks",
         [
             {"$match": {**filters, "$text": {"$search": query}}},
             {"$sort": {"score": {"$meta": "textScore"}}},
             {"$limit": cfg.retrieval["candidates_each"]},
+            # Exposes the text score so traces can show why a keyword hit ranked where it did; results are unchanged.
+            {"$set": {"keyword_score": {"$meta": "textScore"}}},
         ],
     )
+    keyword_ms, mark = (perf_counter() - mark) * 1000, perf_counter()
     merged = rrf(vector_rows, keyword_rows, cfg.retrieval["rrf_k"])
     if cfg.features["reranker"]:
         from sentence_transformers import CrossEncoder
@@ -148,6 +159,7 @@ def search_knowledge(
                 zip(scores, merged, strict=True), key=lambda item: item[0], reverse=True
             )
         ]
+    fuse_ms = (perf_counter() - mark) * 1000
     items, seen, used = [], set(), 0
     query_words = set(re.findall(r"\w+", query.lower()))
     vector_scores = {row["chunk_id"]: row.get("vector_score", 0) for row in vector_rows}
@@ -192,6 +204,21 @@ def search_knowledge(
         if len(items) >= min(top_k, cfg.retrieval["parents_to_model"]):
             break
     low = best < cfg.retrieval["min_score"]
+    if namespace == "user" and low:
+        # Atlas indexes lag right after upload and generic questions ("what does this say") score low, but a
+        # customer's own small upload is still the answer; its text is session-scoped and still untrusted.
+        items, low = _own_sections(store, filters, min(top_k, cfg.retrieval["parents_to_model"])), False
+        log.step("RAG", "own upload fallback", items=len(items), why="weak match on the customer's own file")
+    used_ids = {item["chunk_id"] for item in items}
+    keyword_scores = {row["chunk_id"]: row.get("keyword_score") for row in keyword_rows}
+    log.attrs(
+        embed_ms=round(embed_ms, 2), vector_ms=round(vector_ms, 2), keyword_ms=round(keyword_ms, 2),
+        fuse_ms=round(fuse_ms, 2), no_good_match=low, best_score=round(best, 4), min_score=cfg.retrieval["min_score"],
+        hits=[
+            {"doc": row["doc_id"], "chunk": row["chunk_id"], "vector_score": vector_scores.get(row["chunk_id"]), "keyword_score": keyword_scores.get(row["chunk_id"]), "rrf_rank": rank, "used": row["chunk_id"] in used_ids}
+            for rank, row in enumerate(merged[: cfg.observability.max_hits], 1)
+        ],
+    )
     log.step(
         "RAG",
         "hybrid search",
@@ -206,6 +233,38 @@ def search_knowledge(
     return envelope("OK", {"items": [] if low else items, "no_good_match": low})
 
 
+def _own_sections(store, filters, limit):
+    cfg = get_settings()
+    scope = {key: filters[key] for key in ("namespace", "owner_key", "lifecycle", "doc_id") if key in filters}
+    items, used = [], 0
+    for section in store.find("sections", scope, sort=[("page_start", 1)]):
+        cost = len(section["text"]) // cfg.chunking["chars_per_token"]
+        if used + cost > cfg.retrieval["context_token_budget"]:
+            continue
+        document = store.one("documents", {"doc_id": section["doc_id"]}) or {}
+        items.append(
+            {
+                "n": len(items) + 1,
+                "chunk_id": section["section_id"],
+                "doc_id": section["doc_id"],
+                "text": section["text"],
+                "doc_title": document.get("title", ""),
+                "page": section.get("page_start"),
+                "version": section.get("version"),
+                "effective_date": section.get("effective_date"),
+                "confidence": section.get("confidence", 1.0),
+                "needs_review": False,
+                "label": "your file",
+                "score": 0,
+            }
+        )
+        used += cost
+        if len(items) >= limit:
+            break
+    return items
+
+
+@traced('RAG', 'lookup rate', type='lookup_rate')
 def lookup_rate(
     product: str,
     *,
@@ -232,6 +291,7 @@ def lookup_rate(
     ):
         return envelope("INVALID_ARGUMENT")
     store = store or Store()
+    log.attrs(product=product, dims_given={name: value for name, value in (("tenure_months", tenure_months), ("amount_rupees", amount_rupees), ("segment", segment)) if value is not None})
     query = {
         "namespace": "bank",
         "owner_key": "bank",
@@ -283,6 +343,7 @@ def lookup_rate(
         return envelope(
             "NEEDS_MORE_INFO", {"missing": cfg.products["products"][product]["dims"]}
         )
+    log.attrs(row_id=latest["row_id"])
     return envelope(
         "OK",
         {

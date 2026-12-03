@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from app.log import mask_text, traced
+from app.log import log, mask_text, traced
 
 MOBILE = re.compile(r"(?<!\d)(?:\+91[ -]*)?([6-9](?:[ -]*\d){9})(?!\d)")
 ACCOUNT = re.compile(r"(?<!\d)(\d(?:[ -]*\d){11})(?!\d)")
@@ -32,4 +32,7 @@ def extract(text: str) -> Parsed:
     code = code_match[1] if code_match else None
     safe = SECRET.sub("[secret]", remaining)
     pin = re.search(r'(?i)\bpin\s*(?:is|:|=)?\s*(\d+)', text)
-    return Parsed(mask_text(safe), mobile, account, code, text.strip().lower(), pin[1] if pin else None)
+    parsed = Parsed(mask_text(safe), mobile, account, code, text.strip().lower(), pin[1] if pin else None)
+    # Booleans only for what was found; a bare 6-digit code is never stored, matching the terminal log.
+    log.attrs(extracted={'mobile': bool(mobile), 'account': bool(account), 'code': bool(code), 'command': bool(parsed.command)}, masked_text=None if code else parsed.text)
+    return parsed

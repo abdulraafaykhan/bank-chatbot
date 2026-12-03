@@ -6,7 +6,7 @@ from app.config import get_settings
 from app.flows import Flows
 from app.ingest.models import utcnow
 from app.ingest.store import Store
-from app.log import log, mask_text
+from app.log import log, mask_text, traced
 from app.prepass import extract
 from app.rag import envelope
 from app.session import Sessions
@@ -22,7 +22,7 @@ class Chat:
 
     def _agent(self, session, text):
         log.path('agent', reason='requires tool selection or grounded answer')
-        registry = Registry(session, self.store, embeddings=self.embeddings)
+        registry = Registry(session, self.store, embeddings=self.embeddings, message=text)
         outcome = self.runner.run(session, text, registry)
         # start_authentication is the model's signal to hold the original masked request.
         if any(name == 'start_authentication' for name, _ in registry.results):
@@ -41,6 +41,8 @@ class Chat:
         from datetime import timedelta
         session = self.store.one('sessions', {'session_id': session_id})
         before = (session['auth']['state'], (session.get('active_flow') or {}).get('status'))
+        flow_before = (session.get('active_flow') or {}).get('flow')
+        log.trace(session_id=session_id, turn_index=len(session.get('ui_history', [])) + 1, auth_before=before[0])
         result = self._turn(session, message, attachments)
         if session.get('active_flow'):
             session['active_flow']['updated_at'] = utcnow()
@@ -49,6 +51,9 @@ class Chat:
         session.pop('last_active_at', None)
         self.sessions.save(session)
         after = (session['auth']['state'], (session.get('active_flow') or {}).get('status'))
+        flow_name = (session.get('active_flow') or {}).get('flow') or flow_before
+        log.trace(auth_state=after[0], assistant_message=result['reply'], customer_ref=session['auth'].get('user_id'),
+                  **({'flow': {'name': flow_name, 'state_before': before[1], 'state_after': after[1]}} if flow_name else {}))
         if before != after:
             log.step('SESSION', 'state transition', before=before, after=after)
         return {**result, 'session_id': session['session_id'], 'state': session['auth']['state'], 'flow': session.get('active_flow'), 'options': self.options(session), 'attachments': session.get('attachments', [])}
@@ -64,11 +69,15 @@ class Chat:
         step = self.flows.next_step(session)
         return [option['label'] for option in step.get('options', [])] if step else []
 
+    @traced('API', 'chat turn', type='turn')
     def _turn(self, session, message, attachments):
         cfg, auth = get_settings(), session['auth']
         if len(message) > cfg.agent['max_message_chars']:
+            log.trace(user_message=mask_text(message), limits_hit=['agent.max_message_chars'])
             return {'reply': cfg.conversation['safe']['too_long'], 'citations': [], 'tools_called': []}
         parsed = extract(message)
+        # A typed verification code is not stored, matching the terminal log.
+        log.trace(user_message=cfg.ui['secret'] if parsed.code and auth['state'] == 'AWAITING_OTP' else parsed.text)
         if not re.search(r'\w', message):
             return {'reply': cfg.conversation['safe']['empty'], 'citations': [], 'tools_called': []}
         log.step('PREPASS', 'input extracted', message=None if parsed.code and auth['state'] == 'AWAITING_OTP' else parsed.text, hits=[name for name in ('mobile', 'account', 'code', 'postal_pin') if getattr(parsed, name)])
@@ -76,6 +85,8 @@ class Chat:
         for group, entry in cfg.conversation['smalltalk'].items():
             if normalized in entry['phrases']:
                 log.path('greeting', reason='exact ' + group)
+                with log.span('API', 'code only reply', type='code_only', handler='greeting'):
+                    pass
                 result = {'reply': entry['reply'], 'citations': [], 'tools_called': []}
                 self._history(session, parsed, result)
                 return result
@@ -83,6 +94,7 @@ class Chat:
             return {'reply': cfg.conversation['safe']['forbidden'], 'citations': [], 'tools_called': []}
         # Customer files are owned by this session and can be parsed before login.
         if len(attachments) > cfg.uploads['max_files_per_message']:
+            log.trace(limits_hit=['uploads.max_files_per_message'])
             return {'reply': cfg.knowledge['messages']['upload_limit'], 'citations': [], 'tools_called': []}
         for attachment in attachments:
             uploads = UploadService(self.store)
@@ -149,10 +161,13 @@ class Chat:
                 request = session['last_submission']
                 fixed = envelope('OK', display=cfg.flows[request['type']]['success_template'].format(**request))
         if replay:
-            outputs = [self._agent(session, held['text']) for held in replay]
+            with log.span('AUTH', 'replay held messages', type='auth', step='replay', count=len(replay)):
+                outputs = [self._agent(session, held['text']) for held in replay]
             result = {'reply': '\n'.join(output['reply'] for output in outputs), 'citations': [citation for output in outputs for citation in output.get('citations', [])], 'tools_called': [name for output in outputs for name in output.get('tools_called', [])]}
         elif fixed:
             log.path('fast-otp' if auth['state'] != 'VERIFIED' or parsed.code else 'fast-confirm', reason=fixed['code'])
+            with log.span('API', 'code only reply', type='code_only', handler='buttons' if auth['state'] == 'VERIFIED' else 'otp', code=fixed['code']):
+                pass
             result = {'reply': fixed['display'], 'citations': [], 'tools_called': []}
             if personal and any(word in parsed.command for word in cfg.conversation['mixed_public_signals']) and auth['state'] != 'VERIFIED':
                 public = self._agent(session, parsed.text)

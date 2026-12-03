@@ -12,8 +12,8 @@ Implemented as CrewAI tools (`@tool` or `BaseTool` with a pydantic `args_schema`
 ## Tool visibility per turn (this is the main safety lever)
 | Situation | Tools the agent sees |
 |---|---|
-| ANONYMOUS or AWAITING_OTP | search_bank_knowledge, search_my_documents, list_my_documents, delete_my_documents, lookup_rate, emi_calculator, start_authentication, escalate_to_human |
-| VERIFIED, no flow | public tools (minus start_authentication) + get_balance, get_statement, get_card_info, chequebook_set_slots, debit_card_set_slots |
+| ANONYMOUS or AWAITING_OTP | search_bank_knowledge, lookup_rate, emi_calculator, start_authentication, escalate_to_human, plus search_my_documents, list_my_documents, delete_my_documents only when the session has uploads |
+| VERIFIED, no flow | public tools (minus start_authentication) + get_balance, get_statement, get_card_info, plus chequebook_set_slots / debit_card_set_slots only when this or the previous customer message names that flow (`flow_words`) |
 | VERIFIED, flow COLLECTING | search_bank_knowledge, search_my_documents, emi_calculator, lookup_rate, that flow's set_slots, flow_status, flow_summary, flow_cancel, escalate_to_human |
 | Flow AWAITING_CONFIRM | search tools, flow_status, flow_cancel, that flow's set_slots, escalate_to_human |
 Hidden tools do not exist for the model. Do not rely on "refusing" a call.

@@ -37,7 +37,8 @@ class Pipeline:
     ):
         cfg = get_settings()
         customer = owner_key != "bank"
-        ext = validate_file(path, customer=customer)
+        with log.span("INGEST", "validate", type="ingest_stage", stage="validate", bytes=path.stat().st_size):
+            ext = validate_file(path, customer=customer)
         file_hash = digest(path.read_bytes())
         identity = {"file_hash": file_hash, "owner_key": owner_key}
         document = self.store.one("documents", identity)
@@ -92,7 +93,9 @@ class Pipeline:
                     ]
                     total, processed = saved["total"], saved["processed"]
                 else:
-                    elements, total, processed = parse_file(path, customer=customer)
+                    with log.span("INGEST", "parse", type="ingest_stage", stage="parse", doc=document["doc_id"]) as stage:
+                        elements, total, processed = parse_file(path, customer=customer)
+                        stage.update(pages=total, pages_processed=processed, elements=len(elements), images=sum(element.type == "image" for element in elements))
                     checkpoint.write_text(
                         json.dumps(
                             {
@@ -128,14 +131,15 @@ class Pipeline:
                     if element.type != "image":
                         resolved.append(element)
                         continue
-                    result = self.images.extract(
-                        base64.b64decode(element.content["base64"]),
-                        owner_key,
-                        mode="online" if customer else "ingest",
-                        budget=budget,
-                        doc_id=document['doc_id'], filename=document['filename'], page=element.page,
-                        bbox=element.bbox, namespace=document['namespace'],
-                    )
+                    with log.span("INGEST", "image", type="ingest_stage", stage="image", doc=document["doc_id"], page=element.page):
+                        result = self.images.extract(
+                            base64.b64decode(element.content["base64"]),
+                            owner_key,
+                            mode="online" if customer else "ingest",
+                            budget=budget,
+                            doc_id=document['doc_id'], filename=document['filename'], page=element.page,
+                            bbox=element.bbox, namespace=document['namespace'],
+                        )
                     if result.get("needs_retry"):
                         # Keep the parse checkpoint so a resume only retries failed crops.
                         document.update(processing_state="needs_retry", retry_after=utcnow() + timedelta(seconds=cfg.knowledge["images"]["retry_cooldown_seconds"]))
@@ -196,8 +200,9 @@ class Pipeline:
                     )
                     document["warnings"].append(cfg.knowledge["messages"][message])
                 log.step('INGEST', 'stage', doc=document['doc_id'], stage='chunk')
-                with log.span('CHUNK', 'build chunks'):
+                with log.span('CHUNK', 'build chunks', type='ingest_stage', stage='chunk', doc=document['doc_id']) as stage:
                     sections, chunks = chunk_elements(resolved, document)
+                    stage.update(chunks=len(chunks), sections=len(sections))
                     for extraction_id in dict.fromkeys(row.get('extraction_id') for row in chunks if row.get('extraction_id')):
                         extracted = self.store.one('extractions', {'extraction_id': extraction_id}) or {}
                         log.step('CHUNK', 'extraction provenance', extraction=extraction_id, source=extracted.get('selected_source'), why=extracted.get('selected_reason', 'image cascade result'), flags=extracted.get('flags', []))
@@ -228,26 +233,28 @@ class Pipeline:
                         cfg.uploads["chunks_per_session"],
                     ):
                         raise QuotaExceeded("Session chunk allowance exhausted")
-                for section in sections:
-                    self.store.put(
-                        "sections", {"section_id": section["section_id"]}, section
-                    )
-                for chunk in chunks:
-                    self.store.put(
-                        "chunks",
-                        {"chunk_id": chunk["chunk_id"]},
-                        {**chunk, "created_at": utcnow()},
-                    )
                 tables_count = 0
-                for element in resolved:
-                    tables, rows = rate_records(element, document)
-                    for name, values, key in (
-                        ("rate_tables", tables, "table_id"),
-                        ("rate_rows", rows, "row_id"),
-                    ):
-                        for value in values:
-                            self.store.put(name, {key: value[key]}, value)
-                    tables_count += len(tables)
+                with log.span("INGEST", "store", type="ingest_stage", stage="store", doc=document["doc_id"]) as stage:
+                    for section in sections:
+                        self.store.put(
+                            "sections", {"section_id": section["section_id"]}, section
+                        )
+                    for chunk in chunks:
+                        self.store.put(
+                            "chunks",
+                            {"chunk_id": chunk["chunk_id"]},
+                            {**chunk, "created_at": utcnow()},
+                        )
+                    for element in resolved:
+                        tables, rows = rate_records(element, document)
+                        for name, values, key in (
+                            ("rate_tables", tables, "table_id"),
+                            ("rate_rows", rows, "row_id"),
+                        ):
+                            for value in values:
+                                self.store.put(name, {key: value[key]}, value)
+                        tables_count += len(tables)
+                    stage.update(sections=len(sections), chunks=len(chunks), tables=tables_count)
                 document["counts"].update(chunks=len(chunks), tables=tables_count)
                 document["embedding_state"] = "pending"
                 document["processing_state"] = (
@@ -293,7 +300,7 @@ class Pipeline:
         try:
             for start in range(0, len(missing), size):
                 batch = missing[start : start + size]
-                with log.span('EMBED', 'embed chunks', count=len(batch)):
+                with log.span('EMBED', 'embed chunks', type='ingest_stage', stage='embed', doc=doc_id, count=len(batch)):
                     vectors = self.embeddings.embed(
                         [row["text"] for row in batch], upload=document["namespace"] == "user")
                 for row, vector in zip(batch, vectors, strict=True):

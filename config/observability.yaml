@@ -1,0 +1,60 @@
+# Observability capture settings (docs/08 section 5). Prices are USD per 1M tokens; CONFIRM list prices on the provider pages.
+enabled: true
+store_content: true          # false keeps metadata only: no messages, span input/output, queries or tool arguments
+max_payload_chars: 20000     # span input/output and event attrs larger than this are cut and flagged truncated
+retention_days: 30           # TTL on obs_traces, obs_spans, obs_events and obs_sessions
+queue_size: 5000             # pending writes; when full, new writes are dropped and counted
+batch_size: 200              # writes per bulk call
+flush_seconds: 0.5           # longest wait to fill a batch
+max_hits: 20                 # retrieval hits stored per search span
+slow_turn_ms: 8000
+error_rate_warn: 0.05
+fallback_rate_warn: 0.10
+quota_warn_pct: 80
+default_time_range: 24h
+# Attribute and field names that carry customer or document text; dropped when store_content is false.
+content_keys: [input, output, message, text, message_text, masked_text, query, query_original, query_used, args, detail, summary]
+price_table:
+  # input_usd / output_usd: what this project pays (0 on the free tier). list_*: public list price, used for shadow cost.
+  groq/qwen/qwen3.8-27b:
+    input_usd: 0
+    output_usd: 0
+    list_input_usd: 0.80
+    list_output_usd: 4.00
+    context_window: 131072
+  groq/openai/gpt-oss-20b:
+    input_usd: 0
+    output_usd: 0
+    list_input_usd: 0.075
+    list_output_usd: 0.30
+    context_window: 131072
+  groq/openai/gpt-oss-120b:
+    input_usd: 0
+    output_usd: 0
+    list_input_usd: 0.15
+    list_output_usd: 0.60
+    context_window: 131072
+  gemini/gemini-flash-lite-latest:
+    input_usd: 0
+    output_usd: 0
+    list_input_usd: 0.30
+    list_output_usd: 2.50
+    context_window: 1048576
+  gemini-3.5-flash:
+    input_usd: 0
+    output_usd: 0
+    list_input_usd: 1.50
+    list_output_usd: 9.00
+    context_window: 1048576
+  gemini-embedding-001:
+    input_usd: 0
+    output_usd: 0
+    list_input_usd: 0.15
+    list_output_usd: 0
+    context_window: 2048
+  scripted:
+    input_usd: 0
+    output_usd: 0
+    list_input_usd: 0
+    list_output_usd: 0
+    context_window: 0
