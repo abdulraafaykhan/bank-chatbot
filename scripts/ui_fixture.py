@@ -9,6 +9,9 @@ from app.llm import FakeLLM
 from app.main import create_app
 from tests.memory_store import MemoryStore
 from fastapi.routing import APIRoute
+from pydantic import SecretStr
+from app import obs_api
+from scripts.seed_traces import Seeder
 
 
 class BrowserLLM(FakeLLM):
@@ -34,6 +37,12 @@ for name in ('users', 'accounts', 'cards', 'transactions'):
 store.data['documents'].append({'doc_id': 'browser-fixture', 'title': 'Browser fixture rate table'})
 store.data['chunks'].append({'chunk_id': 'browser-fixture', 'section_id': 'browser-fixture', 'doc_id': 'browser-fixture', 'namespace': 'bank', 'owner_key': 'bank', 'lifecycle': 'active', 'doc_type': 'rate_card', 'product': 'fixed_deposit', 'text': 'Fixture rate: 12 months, general 7.10%, senior 7.60%, effective 2026-10-01. Fixture only.', 'page': 1, 'version': '1', 'effective_date': '2026-10-01', 'confidence': 1.0, 'embedding': [1.0] + [0.0] * (get_settings().models.embed_dims - 1)})
 app = create_app(chat=Chat(store, llm=BrowserLLM(), embeddings=FakeLLM()), checks=False)
+# Observability pages read the seed_traces data from the same in-memory store; the token is fixture-only.
+get_settings().secrets.admin_token = SecretStr('fixture-token')
+seed = Seeder().run()
+for name, rows in (('obs_traces', seed.traces), ('obs_spans', seed.spans), ('obs_events', seed.events), ('obs_sessions', seed.sessions), ('obs_config_snapshots', seed.snapshot_docs())):
+    store.data[name] = rows
+app.dependency_overrides[obs_api.get_store] = lambda: store
 
 
 def ready(attachment_id: str):

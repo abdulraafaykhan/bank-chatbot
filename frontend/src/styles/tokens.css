@@ -1,0 +1,99 @@
+/* Design tokens (docs/09 section 2). Every visual value in the app comes from these variables.
+   light-dark() lets one definition serve both themes; data-theme on <html> overrides the system preference. */
+:root {
+  color-scheme: light dark;
+
+  --font-ui: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+  --leading-tight: 1.25;
+  --leading-body: 1.55;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --control-height: 40px;
+  --control-height-sm: 32px;
+  --header-height: 56px;
+  --column-width: 760px;
+  --sidebar-width: 232px;
+  --sidebar-width-collapsed: 64px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  --transition: 150ms ease;
+  --transition-slow: 180ms ease;
+
+  /* Surfaces and text. Contrast is AA or better for every text/background pairing below. */
+  --color-bg: light-dark(#f4f7f8, #09131b);
+  --color-surface: light-dark(#ffffff, #0f1c27);
+  --color-surface-raised: light-dark(#ffffff, #14242f);
+  --color-surface-sunken: light-dark(#eaf0f2, #0b1821);
+  --color-overlay: light-dark(rgb(9 30 45 / 0.45), rgb(0 0 0 / 0.6));
+  --color-border: light-dark(#d8e0e5, #223644);
+  --color-border-strong: light-dark(#b9c6ce, #35505f);
+  --color-text: light-dark(#0e2230, #e7eff4);
+  --color-text-muted: light-dark(#4f6475, #9db2c0);
+  --color-text-faint: light-dark(#66798a, #8aa0af);
+
+  /* Brand: deep harbour navy plus a teal accent. */
+  --color-brand: light-dark(#0b3a5b, #2b6f9d);
+  --color-on-brand: #ffffff;
+  --color-accent: light-dark(#0f766e, #2dd4bf);
+  --color-accent-hover: light-dark(#0b5f58, #5eead4);
+  --color-on-accent: light-dark(#ffffff, #042f2a);
+  --color-accent-soft: light-dark(#e1f4f1, #0f302f);
+  --color-link: light-dark(#0b5f9b, #7cc4f0);
+
+  --color-success: light-dark(#166534, #4ade80);
+  --color-success-soft: light-dark(#e3f5e9, #123022);
+  --color-warning: light-dark(#92400e, #fbbf24);
+  --color-warning-soft: light-dark(#fdf1d8, #35280d);
+  --color-danger: light-dark(#b91c1c, #f87171);
+  --color-danger-soft: light-dark(#fde8e8, #3a1517);
+  --color-info: light-dark(#1d4ed8, #93c5fd);
+  --color-info-soft: light-dark(#e4ecfd, #14233d);
+
+  /* Six categorical data colours (Okabe-Ito based, safe for common colour blindness) and one sequential scale. */
+  --data-1: light-dark(#0072b2, #56b4e9);
+  --data-2: light-dark(#d55e00, #e69f00);
+  --data-3: light-dark(#009e73, #44c8a0);
+  --data-4: light-dark(#8a4fa0, #cc79a7);
+  --data-5: light-dark(#8f7a00, #f0e442);
+  --data-6: light-dark(#5b6b78, #a9b8c3);
+  --seq-1: light-dark(#e1f4f1, #12332f);
+  --seq-2: light-dark(#a8dcd5, #1c5b53);
+  --seq-3: light-dark(#4fb3a7, #2a8c80);
+  --seq-4: light-dark(#0f766e, #54c9bb);
+  --chart-grid: light-dark(#e1e8ec, #223644);
+  --chart-axis: light-dark(#66798a, #8aa0af);
+
+  --shadow-color: light-dark(rgb(14 34 48 / 0.14), rgb(0 0 0 / 0.55));
+  --shadow-1: 0 1px 2px var(--shadow-color);
+  --shadow-2: 0 12px 32px var(--shadow-color);
+  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-accent);
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --transition: 0ms; --transition-slow: 0ms; }
+}

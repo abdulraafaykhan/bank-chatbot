@@ -20,6 +20,18 @@ from app.obs_api import router as obs_router
 from app.usage import shutdown_tokens
 
 
+class SPAStaticFiles(StaticFiles):
+    """React Router owns /observability/* and any other client route: unknown paths get index.html, not 404."""
+
+    async def get_response(self, path, scope):
+        try:
+            return await super().get_response(path, scope)
+        except HTTPException as exc:
+            if exc.status_code != 404 or "." in path.rsplit("/", 1)[-1]:
+                raise
+            return await super().get_response("index.html", scope)
+
+
 def health_checks() -> dict:
     settings = get_settings()
     ping()
@@ -153,7 +165,7 @@ def create_app(*, chat=None, uploads=None, checks=True):
 
     dist = ROOT / "frontend/dist"
     if dist.exists():
-        instance.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
+        instance.mount("/", SPAStaticFiles(directory=dist, html=True), name="frontend")
     return instance
 
 

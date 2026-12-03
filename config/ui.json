@@ -3,11 +3,32 @@
   "session_expired": "Chat ended after {minutes} minutes of inactivity. Started a new chat.",
   "queued": "Queued",
   "title": "Harbourline Bank", "new_chat": "New chat", "not_verified": "Not verified", "verified": "Verified as {name}",
-  "placeholder": "Ask a bank question or attach a document…", "send": "Send", "attach": "Attach", "remove": "Remove", "retry": "Retry", "close": "Close preview",
+  "placeholder": "Ask a bank question…", "send": "Send", "attach": "Attach", "remove": "Remove", "retry": "Retry", "close": "Close preview",
   "thinking": "Thinking…", "reading_image": "Reading your image…", "processing": "Processing your document…", "sources": "Sources", "welcome": "How can we help? Ask about accounts, rates or bank documents.",
   "otp_note": "Demo: any 6-digit code works. Never share a real OTP or PIN.", "files_only": "Please explain the attached files.", "secret": "[private code]",
   "second_tab": "This chat is open in another tab", "use_here": "Use this tab", "unavailable": "Please try again in a moment.", "not_found": "This file or session is unavailable.", "expired": "Expired", "failed": "Failed", "ready": "Ready", "partial": "Partial", "uploading": "Uploading", "working": "Processing",
   "too_many": "Attach up to {count} files per message.", "too_large": "Each file must be at most {size} MB.", "bad_type": "This file type is not supported.", "bad_request": "Please check your request.", "busy": "A message is already being processed. Please wait.", "delete": "Delete file", "deleted": "Deleted", "files": "Your files", "drop": "Drop files here", "preview": "Preview", "bytes_unit": "KB", "page": "page", "version": "version",
   "cookie_name": "harbourline_session", "client_header": "x-client-id", "identifier_chars": 128, "tab_idle_seconds": 120, "poll_ms": 2000, "heartbeat_ms": 30000, "ui_history_turns": 100, "event_chars": 80, "upload_read_extra_bytes": 1,
-  "backend_host": "127.0.0.1", "backend_port": 8000, "frontend_port": 5173, "column_width": 760
+  "backend_host": "127.0.0.1", "backend_port": 8000, "frontend_port": 5173, "column_width": 760,
+  "guest": "Guest", "verified_account": "Verified · {account}", "menu": "Menu", "dismiss": "Dismiss", "close_panel": "Close panel", "options_label": "Reply options", "new_chat_cta": "Start a new chat", "ended_placeholder": "This chat has ended.",
+  "theme_to_dark": "Switch to dark theme", "theme_to_light": "Switch to light theme", "observability": "Observability", "chat": "Chat", "skip": "Skip to conversation",
+  "assistant_name": "Harbourline assistant", "you": "You", "empty_title": "How can we help today?", "empty_hint": "Ask about rates, loans and policies, or sign in by chat for balances and requests.",
+  "suggestions": ["What is the fixed deposit rate for 12 months?", "What is the EMI for ₹5,00,000 over 60 months at 9.5%?", "Show my balance", "I need a new chequebook"],
+  "status_hints": [
+    { "match": "rate|deposit|\\bfd\\b|interest", "text": "Looking up rates" },
+    { "match": "emi|loan|calculate", "text": "Working out the figures" },
+    { "match": "balance|statement|transaction|cheque|card", "text": "Checking your account" }
+  ],
+  "source_title": "Source {n}", "source_empty": "No passage text is available for this source.", "source_open": "Open source {n}", "copy": "Copy", "copied": "Copied",
+  "load_error": "We could not load this chat.", "attachment_failed": "This file could not be processed.", "attachments_label": "Attachments", "message_actions": "Message sent at {time}",
+  "image_preview": "Image preview", "remove_file": "Remove {name}", "open_file": "Open {name}", "lightbox_close": "Close image",
+  "obs": {
+    "token_title": "Observability", "token_hint": "Enter the admin token. It stays in this tab's memory only and is never saved.", "token_label": "Admin token", "token_submit": "Open dashboard", "token_bad": "That token was not accepted.",
+    "sidebar": "Navigation", "collapse": "Collapse sidebar", "expand": "Expand sidebar", "open_nav": "Open navigation", "refresh": "Refresh", "range": "Time range", "range_option": "Last {value}", "sign_out": "Forget token",
+    "overview": "Overview", "pages": ["Overview", "Sessions", "Traces", "LLM and models", "Tools", "RAG", "Ingestion and uploads", "OCR and VLM", "Funnels", "Errors", "Security and audit", "System"], "soon": "This page is built in the next phase.", "soon_title": "Coming next",
+    "kpi_turns": "Turns", "kpi_sessions": "Sessions", "kpi_error_rate": "Error rate", "kpi_latency": "Latency p50 / p95", "kpi_tokens": "Tokens in / out", "kpi_cost": "Est. cost / shadow cost", "kpi_fallback": "Fallback rate", "kpi_escalation": "Escalation rate", "kpi_code_only": "Code-only share",
+    "latency_title": "Latency over time", "tokens_title": "Tokens over time", "models_title": "Model share", "recent_errors": "Recent errors", "slowest": "Slowest turns", "warnings": "Warnings",
+    "no_data": "No traces in this range", "no_data_hint": "Widen the time range, or chat with the assistant to create some.", "no_errors": "No errors in this range.", "load_error": "Could not load the overview.",
+    "col_time": "Time", "col_trace": "Trace", "col_summary": "Summary", "col_duration": "Duration", "col_status": "Status", "col_message": "Message", "search": "Search rows", "prev": "Previous", "next": "Next", "rows": "{from}–{to} of {total}"
+  }
 }

@@ -1,0 +1,22 @@
+.backdrop { position: fixed; inset: 0; z-index: 50; background: var(--color-overlay); display: flex; justify-content: flex-end; }
+.drawer { display: flex; flex-direction: column; width: min(420px, 100%); height: 100%; background: var(--color-surface); border-left: 1px solid var(--color-border); box-shadow: var(--shadow-2); outline: none; animation: slide var(--transition-slow); }
+.left { align-self: flex-start; border-left: 0; border-right: 1px solid var(--color-border); }
+.drawerHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-border); }
+.drawerHead h2 { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.drawerBody { flex: 1; overflow-y: auto; padding: var(--space-4); }
+@keyframes slide { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (max-width: 640px) { .drawer { width: 100%; } }
+
+.tip { position: relative; display: inline-flex; }
+.tipText {
+  position: absolute; bottom: calc(100% + var(--space-1)); left: 50%; transform: translateX(-50%); z-index: 40; pointer-events: none;
+  padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--color-text); color: var(--color-bg);
+  font-size: var(--text-xs); white-space: nowrap; opacity: 0; transition: opacity var(--transition);
+}
+.tip:hover .tipText, .tip:focus-visible .tipText { opacity: 1; }
+
+.menu { position: relative; display: inline-flex; }
+.menu > span { display: inline-flex; }
+.menuList { position: absolute; right: 0; top: calc(100% + var(--space-1)); z-index: 40; min-width: 200px; margin: 0; padding: var(--space-1); list-style: none; background: var(--color-surface-raised); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-2); }
+.menuItem { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--control-height-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; font-size: var(--text-md); }
+.menuItem:hover { background: var(--color-surface-sunken); }

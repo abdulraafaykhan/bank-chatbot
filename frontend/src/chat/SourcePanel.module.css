@@ -1,0 +1,5 @@
+.body { display: flex; flex-direction: column; gap: var(--space-3); }
+.body h3 { font-size: var(--text-lg); font-weight: var(--weight-semibold); line-height: var(--leading-tight); }
+.badges { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.passage { margin: 0; padding: var(--space-3) var(--space-4); border-left: 3px solid var(--color-accent); background: var(--color-surface-sunken); border-radius: var(--radius-sm); white-space: pre-wrap; font-size: var(--text-md); }
+.empty { color: var(--color-text-muted); }

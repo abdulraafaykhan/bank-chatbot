@@ -100,8 +100,9 @@ class API:
             turn["attachments"] = [cards.get(card["id"], {**card, "status": card['status'] if card.get('status') == get_settings().ui['deleted'] else get_settings().ui["expired"]}) for card in turn.get("attachments", [])]
         auth = session["auth"]
         user = self.store.one("users", {"user_id": auth.get("user_id")}) if auth["state"] == "VERIFIED" else None
+        account = self.store.one("accounts", {"account_id": auth.get("account_id")}) if user else None
         limits = get_settings().uploads
-        return jsonable_encoder({"tokens": response_tokens(session["session_id"]), "session_id": session["session_id"], "history": history, "attachments": list(cards.values()), "auth_state": auth["state"], "auth_name": user["full_name"].split()[0] if user else "", "options": self.chat.options(session), "flow_state": self.flow(session), "upload_limits": {"max_files": limits['max_files_per_message'], "max_mb": limits['max_mb'], "allowed_extensions": limits['allowed_extensions']}})
+        return jsonable_encoder({"tokens": response_tokens(session["session_id"]), "session_id": session["session_id"], "history": history, "attachments": list(cards.values()), "auth_state": auth["state"], "auth_name": user["full_name"].split()[0] if user else "", "auth_account": "****" + account["account_number"][-4:] if account else "", "options": self.chat.options(session), "flow_state": self.flow(session), "upload_limits": {"max_files": limits['max_files_per_message'], "max_mb": limits['max_mb'], "allowed_extensions": limits['allowed_extensions']}})
 
     @staticmethod
     def flow(session):
@@ -178,7 +179,7 @@ class API:
         if current is None:
             raise APIError('SESSION_EXPIRED', 'session_expired', 410)
         state = self.snapshot(current)
-        response = {"tokens": response_tokens(session["session_id"]), "reply_markdown": result["reply"], "citations": result.get("citations", []), "options": result.get("options", []), "auth_state": state["auth_state"], "auth_name": state["auth_name"], "flow_state": state["flow_state"], "attachments": state["attachments"], "notices": [], "tools_called": result.get("tools_called", [])}
+        response = {"tokens": response_tokens(session["session_id"]), "reply_markdown": result["reply"], "citations": result.get("citations", []), "options": result.get("options", []), "auth_state": state["auth_state"], "auth_name": state["auth_name"], "auth_account": state["auth_account"], "flow_state": state["flow_state"], "attachments": state["attachments"], "notices": [], "tools_called": result.get("tools_called", [])}
         record = {"id": uuid4().hex, "request_id": body.request_id, "message": extract(message).text, "attachments": cards, "response": mask_payload(response), "created_at": utcnow()}
         history = [*current.get("ui_history", []), record][-get_settings().ui["ui_history_turns"]:]
         self.store.patch("sessions", {"session_id": session["session_id"]}, {"$set": {"ui_history": history}})

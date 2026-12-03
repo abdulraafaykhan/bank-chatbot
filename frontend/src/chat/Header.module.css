@@ -1,0 +1,14 @@
+.header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); min-height: var(--header-height); padding: var(--space-2) var(--space-4); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
+.brand { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin-right: auto; }
+.brand h1 { font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.01em; white-space: nowrap; }
+.mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-md); background: var(--color-brand); color: var(--color-on-brand); }
+.status { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.tokens { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2); border-radius: var(--radius-full); font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; border: 1px solid var(--color-border); }
+.actions { display: flex; align-items: center; gap: var(--space-1); flex: none; }
+
+/* Narrow screens: wordmark and actions share the first row, the login chip and token counter get their own row. */
+@media (max-width: 560px) {
+  .header { padding: var(--space-2) var(--space-3); }
+  .actions { order: 2; }
+  .status { order: 3; flex-basis: 100%; }
+}
