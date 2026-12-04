@@ -1,6 +1,7 @@
 """Typed, audited tools with code-enforced visibility and call budgets."""
 
 import json
+import re
 from datetime import date, timedelta
 from typing import Any, Callable, Literal
 from uuid import uuid4
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 from app.config import get_settings
 from app.flows import Flows
 from app.handoff import create_handoff
-from app.ingest.models import utcnow
+from app.ingest.models import digest, utcnow
 from app.log import log, mask_text, mask_payload
 from app.money import calculate_emi, format_money, rupees_to_paise
 from app.rag import envelope, lookup_rate, search_knowledge
@@ -139,7 +140,13 @@ class BoundTool(BaseTool):
             return envelope('INVALID_ARGUMENT', display=get_settings().conversation['safe']['tool_limit'])
         try:
             parsed = self.args_schema.model_validate(arguments or {})
-            result = self._callback(**parsed.model_dump(exclude_none=True))
+            blocked = registry.search_blocked(parsed.query) if self.name.startswith('search_') else None
+            if blocked:
+                result = envelope('RATE_LIMITED', display=get_settings().messages['tools'][blocked])
+            else:
+                if self.name.startswith('search_'):
+                    registry.count_search(parsed.query)
+                result = self._callback(**parsed.model_dump(exclude_none=True))
         except ValidationError as exc:
             result = envelope('INVALID_ARGUMENT', {'fields': [str(error['loc']) for error in exc.errors()]})
         except Exception as exc:
@@ -149,8 +156,13 @@ class BoundTool(BaseTool):
         log.step('TOOL', 'result', tool=self.name, args=arguments or {}, code=result['code'])
         if result['code'] == 'INVALID_ARGUMENT':
             registry.invalid[self.name] = registry.invalid.get(self.name, 0) + 1
-        if self.name.startswith('search_'):
+        if self.name.startswith('search_') and result['code'] != 'RATE_LIMITED':
             log.path('rag', reason='search tool selected')
+            found = result.get('data', {}).get('items', [])
+            if found:
+                result['data']['items'] = registry.fit(found)
+                if not result['data']['items']:
+                    result['display'] = get_settings().messages['tools']['search_seen']
             for item in result.get('data', {}).get('items', []):
                 registry.source_count += 1
                 item['n'] = registry.source_count
@@ -193,7 +205,44 @@ class Registry:
         self.calls, self.results = 0, []
         self.invalid, self.source_count = {}, 0
         self.display_step, self.display_start = [], 0
+        self.reset_search_state()
         self.tools = self._build()
+
+    def reset_search_state(self):
+        # A fallback model starts a fresh conversation: it may search again and must be sent the passages again.
+        self.searches, self.queries, self.sent, self.context_tokens = 0, [], set(), 0
+
+    def count_search(self, query):
+        self.searches += 1
+        self.queries.append(set(re.findall(r'\w+', query.lower())))
+
+    def search_blocked(self, query):
+        """The tools-message key when this turn already searched enough or this query repeats an earlier one."""
+        rules, words = get_settings().retrieval, set(re.findall(r'\w+', query.lower()))
+        if self.searches >= rules['max_searches_per_turn']:
+            log.trace(limits_hit=['retrieval.max_searches_per_turn'])
+            return 'search_limit'
+        if any(len(words & earlier) / max(1, len(words | earlier)) >= rules['repeat_query_similarity'] for earlier in self.queries):
+            return 'search_repeat'
+        return None
+
+    def fit(self, items):
+        """Dedupe passages across this turn's searches, then keep what fits the passage and token limits (trimming the last one)."""
+        rules, per_token = get_settings().retrieval, get_settings().chunking['chars_per_token']
+        kept = []
+        for item in items:
+            key = digest(item['text'])
+            room = rules['turn_context_tokens'] - self.context_tokens
+            if key in self.sent:
+                continue
+            if len(self.sent) >= rules['max_passages_per_turn'] or room < rules['min_passage_tokens']:
+                log.trace(limits_hit=['retrieval.turn_context_tokens'])
+                break
+            item['text'] = item['text'][: room * per_token]
+            self.sent.add(key)
+            self.context_tokens += len(item['text']) // per_token
+            kept.append(item)
+        return kept
 
     def direct_display(self, outputs):
         allowed = get_settings().conversation['display_tools']

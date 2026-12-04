@@ -36,9 +36,29 @@ def retry_hint(response):
     return float(match[1]) / 1000 if match[1] else float(match[2])
 
 
+class TurnBudgetExceeded(Exception):
+    pass
+
+
+class TurnBudget:
+    """Input tokens one turn may spend over every model step and fallback; checked before each step."""
+
+    def __init__(self, limit):
+        self.limit, self.spent, self.last, self.stopped = limit, 0, 0, False
+
+    def check(self, prompt_tokens):
+        # A later step re-sends the whole conversation, so it is at least as large as the previous one.
+        if self.spent + max(prompt_tokens, self.last) > self.limit:
+            self.stopped = True
+            raise TurnBudgetExceeded()
+
+    def add(self, tokens):
+        self.spent, self.last = self.spent + tokens, tokens
+
+
 class LoggedTransport(httpx.BaseTransport):
-    def __init__(self, quota, usage, *, cache=False, sample='', schemas=None, validators=None, role='agent', fallback_from=None):
-        self.role, self.fallback_from = role, fallback_from
+    def __init__(self, quota, usage, *, cache=False, sample='', schemas=None, validators=None, role='agent', fallback_from=None, budget=None):
+        self.role, self.fallback_from, self.budget = role, fallback_from, budget
         self.inner = httpx.HTTPTransport()
         self.cooldown_until, self.cooldown_body = 0.0, b''
         self.quota, self.usage = quota, usage
@@ -146,6 +166,8 @@ class LoggedTransport(httpx.BaseTransport):
             log.attrs(finish_reason=message.get('finish_reason'))
             self.usage.append({**usage, 'cached': False, 'model': body['model'], 'tpm': response.headers.get('x-ratelimit-limit-tokens'), 'tool_proposals': self.proposals(result)})
             reported = 'prompt_tokens' in usage
+            if self.budget:
+                self.budget.add(usage['prompt_tokens'] if reported else estimate_tokens(payload.decode()))
             counted = meter.add(session_context.get(), body['model'], 'llm', usage.get('prompt_tokens') if reported else estimate_tokens(payload.decode()), usage.get('completion_tokens') if reported else estimate_tokens(json.dumps(message.get('message', {}))), estimated=not reported)
             log.step('LLM', 'token usage', model=body['model'], **counted)
             if self.cache:
@@ -186,12 +208,14 @@ def system_prompt(session, registry):
 class Runner:
     def __init__(self, llm=None, *, model=None, cache=False, sample='', quota=None):
         self.llm, self.model, self.cache, self.sample, self.quota = llm, model, cache, sample, quota
-        self.usage = []
+        self.usage, self.budget = [], TurnBudget(0)
 
     def _fake(self, messages, registry):
         for _ in range(get_settings().agent['max_steps']):
+            self.budget.check(estimate_tokens(json.dumps(messages, default=str)))
             with log.span('LLM', 'scripted request', model='scripted'):
                 result = self.llm.chat(messages)
+            self.budget.add(estimate_tokens(json.dumps(messages, default=str)))
             if isinstance(result, str):
                 return result
             outputs = []
@@ -213,7 +237,7 @@ class Runner:
         client = None
         log.annotate(model=model)
         if model.startswith('groq/'):
-            transport = LoggedTransport(self.quota or QuotaGuard(), self.usage, cache=self.cache, sample=self.sample, schemas={tool.name: tool.args_schema.model_json_schema() for tool in registry.list()}, validators={tool.name: tool.args_schema for tool in registry.list()}, role='repair' if repair else 'agent', fallback_from=fallback_from)
+            transport = LoggedTransport(self.quota or QuotaGuard(), self.usage, cache=self.cache, sample=self.sample, schemas={tool.name: tool.args_schema.model_json_schema() for tool in registry.list()}, validators={tool.name: tool.args_schema for tool in registry.list()}, role='repair' if repair else 'agent', fallback_from=fallback_from, budget=self.budget)
             client = OpenAI(api_key=cfg.secrets.groq_api_key.get_secret_value(), base_url=cfg.conversation['agent']['endpoint'], timeout=cfg.llm.timeout_seconds, max_retries=0, http_client=httpx.Client(transport=transport, timeout=cfg.llm.timeout_seconds))
             llm = LLM(model=model.removeprefix('groq/'), custom_openai=True, base_url=cfg.conversation['agent']['endpoint'], api_key=cfg.secrets.groq_api_key.get_secret_value(), timeout=cfg.llm.timeout_seconds, max_retries=0, temperature=cfg.models.temperature, max_tokens=cfg.conversation['agent']['max_output_tokens'])
             llm.model = model.removeprefix('groq/')
@@ -231,7 +255,9 @@ class Runner:
                     before = llm.get_token_usage_summary()
                     result = gemini_call(*args, **kwargs)
                     # The summary is a pydantic model, not a dict, so this call's tokens are its delta.
-                    record_usage(SimpleNamespace(usage=llm.get_token_usage_summary().delta_since(before)), model)
+                    delta = llm.get_token_usage_summary().delta_since(before)
+                    record_usage(SimpleNamespace(usage=delta), model)
+                    self.budget.add(getattr(delta, 'prompt_tokens', 0) or estimate_tokens(json.dumps(args, default=str)))
                     return result
             llm.call = guarded_call
         try:
@@ -240,6 +266,7 @@ class Runner:
                     return llm.call(messages)
             original_call = llm.call
             def step_call(*args, **kwargs):
+                self.budget.check(estimate_tokens(json.dumps(args or kwargs, default=str)))
                 log.trace_inc('reasoning_steps')
                 registry.display_start = len(registry.results)
                 result = original_call(*args, **kwargs)
@@ -263,8 +290,47 @@ class Runner:
     @staticmethod
     def _nothing_found(registry):
         searches = [(name, result) for name, result in registry.results if name.startswith('search_')]
-        return (len(searches) == len(registry.results) and any(name == 'search_bank_knowledge' for name, _ in searches)
+        # A search the turn limits refused found nothing and says nothing about relevance.
+        results = [(name, result) for name, result in registry.results if result['code'] != 'RATE_LIMITED']
+        searches = [(name, result) for name, result in results if name.startswith('search_')]
+        return (bool(results) and len(searches) == len(results) and any(name == 'search_bank_knowledge' for name, _ in searches)
                 and all(result['data'].get('no_good_match') for _, result in searches))
+
+    def _decline(self, key):
+        return {'reply': get_settings().messages['answers'][key], 'citations': [], 'usage': self.usage, 'offer_handoff': True}
+
+    def _repair(self, reply, errors, registry):
+        """Rewrite the one failing sentence from the passages it cites. None (then a decline) when that is not possible."""
+        cfg = get_settings()
+        sentences = [part for part in re.split(r'(?<=[.!?])\s+|\n+', reply) if part.strip()]
+        failed = [part for part in sentences if any(check(part, registry.results)[1][key] for key in ('numbers', 'citations'))]
+        passages = {str(item['n']): item['text'] for _, result in registry.results for item in result.get('data', {}).get('items', [])}
+        cited = sorted({n for part in failed for n in re.findall(r'\[(\d+)\]', part) if n in passages})
+        if len(failed) != 1 or not cited:
+            log.step('VERIFY', 'no repair possible; configured decline', failed=len(failed), cited=len(cited), why='only one failing sentence with cited passages can be repaired')
+            return None
+        token = cfg.conversation['agent']['repair_decline_token']
+        prompt = mask_text(cfg.prompts['repair'].replace('{{bad_numbers}}', json.dumps(errors['numbers'])).replace('{{sentence}}', failed[0]).replace('{{sources}}', '\n'.join(passages[n] for n in cited)).replace('{{decline_token}}', token))
+        if self.llm is not None:
+            text = self.llm.chat([{'role': 'system', 'content': prompt}])
+        else:
+            # Reuse the guarded native adapter, never an unmetered repair call; only the sentence and its passages are sent.
+            try:
+                text = self._native(self.model or cfg.models.agent, [{'role': 'user', 'content': prompt}], registry, repair=True)
+            except Exception:
+                return None
+        if not isinstance(text, str) or not text.strip() or token in text:
+            return None
+        fixed = reply.replace(failed[0], text.strip())
+        return fixed if check(fixed, registry.results)[0] else None
+
+    @staticmethod
+    def _guard(reply):
+        """Remove any sentence holding configured internal tool wording; None when nothing is left."""
+        phrases = [phrase.casefold() for phrase in get_settings().messages['guard']['internal_phrases']]
+        internal = lambda text: any(phrase in text.casefold() for phrase in phrases)
+        lines = [' '.join(part for part in re.split(r'(?<=[.!?])\s+', line) if not internal(part)) if internal(line) else line for line in reply.split('\n')]
+        return '\n'.join(lines).strip() or None
 
     @traced('AGENT', 'agent turn')
     def run(self, session, message, registry):
@@ -284,31 +350,43 @@ class Runner:
         lines = '\n'.join(f"{item['role']}: {item['content']}" for item in history)
         task = cfg.conversation['agent']['task'].format(history=lines, message=message)
         messages = [{'role': 'system', 'content': system_prompt(session, registry)}, {'role': 'user', 'content': mask_text(task)}]
+        self.budget = TurnBudget(cfg.agent['turn_input_token_budget'])
         reply = None
         if self.llm is not None:
-            reply = self._fake(messages, registry)
-            log.step('LLM', 'model answered', model='scripted')
+            try:
+                reply = self._fake(messages, registry)
+                log.step('LLM', 'model answered', model='scripted')
+            except TurnBudgetExceeded:
+                pass
         else:
             previous = None
             for model in ([self.model] if self.model else [cfg.models.agent, *cfg.models.agent_fallbacks]):
+                registry.reset_search_state()
                 try:
                     reply = self._native(model, messages, registry, fallback_from=previous)
                     log.step('LLM', 'model answered', model=model)
                     break
                 except Exception as exc:
+                    # The budget error may arrive wrapped by the framework, so the flag decides.
+                    if self.budget.stopped:
+                        break
                     log.step('AGENT', 'provider failed', model=model, error=type(exc).__name__)
                     if not _agent_fallback_error(exc):
                         break
                     log.trace(fallback_used=True)
                     log.step('AGENT', 'fallback switch', model=model)
                     previous = model
+        if self.budget.stopped:
+            log.trace(limits_hit=['agent.turn_input_token_budget'])
+            log.step('AGENT', 'turn token budget reached; configured decline', spent=self.budget.spent, limit=self.budget.limit, why='the next step would pass the per-turn input token budget')
+            return self._decline('limit_reached')
         if reply is None:
             log.trace(error_summary='every configured agent model failed')
             return {'reply': cfg.messages['answers']['retry_later'], 'citations': [], 'usage': self.usage}
         # A search that found nothing relevant is declined by code, whatever the model wrote, so nothing is made up.
         if self._nothing_found(registry):
             log.step('VERIFY', 'no good match; configured decline', why='every search was below the relevance thresholds')
-            return {'reply': cfg.messages['answers']['not_found'], 'citations': [], 'usage': self.usage, 'offer_handoff': True}
+            return self._decline('not_found')
         reply = canonical_citations(reply)
         # Only exact-display tools are appended; other tool displays (such as a search message) are for the model only.
         shown = cfg.conversation['display_tools']
@@ -323,22 +401,20 @@ class Runner:
         log.trace(citations={'used': used, 'valid': used - len(errors['citations']), 'invalid': len(errors['citations'])}, number_check={'passed': valid, 'repaired': False})
         log.step('VERIFY', 'number and citation check', passed=valid, errors=errors, why='every number and citation must match tool evidence')
         if not valid:
-            repair = cfg.prompts['repair'].replace('{{bad_numbers}}', json.dumps(errors)).replace('{{sources}}', json.dumps(registry.results, default=str))
             log.step('VERIFY', 'repair required', errors=errors, why='answer failed number or citation validation')
-            if self.llm is not None:
-                reply = self.llm.chat([{'role': 'system', 'content': mask_text(repair)}])
-            else:
-                # Reuse the guarded native adapter, never an unmetered repair call.
-                try:
-                    reply = self._native(self.model or cfg.models.agent, [{'role': 'system', 'content': messages[0]['content']}, {'role': 'user', 'content': mask_text(repair)}], registry, repair=True)
-                except Exception:
-                    reply = ''
-            repaired = isinstance(reply, str) and bool(reply) and check(reply, registry.results)[0]
-            log.trace(number_check={'passed': repaired, 'repaired': True})
-            if not repaired:
-                reply = cfg.messages['answers']['unverified_number']
+            fixed = self._repair(reply, errors, registry)
+            log.trace(number_check={'passed': fixed is not None, 'repaired': True})
+            if fixed is None:
+                return self._decline('unverified_number')
+            reply = fixed
         reply = canonical_citations(reply)
-        # Only passages the reply cites are returned, so the Sources count matches the [n] markers shown.
+        guarded = self._guard(reply)
+        if guarded != reply:
+            log.step('VERIFY', 'internal tool wording removed from the reply', why='configured internal phrases never reach a customer')
+        if guarded is None:
+            return self._decline('not_found')
+        reply = guarded
+        # Only passages the reply cites are returned: none cited means no Sources line.
         cited = set(re.findall(r'\[(\d+)\]', reply))
         citations = [item for _, result in registry.results for item in result.get('data', {}).get('items', []) if str(item.get('n')) in cited]
         log.step('AGENT', 'final response', chars=len(reply), calls=len(registry.results), cited=len(citations))

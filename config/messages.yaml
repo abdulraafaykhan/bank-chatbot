@@ -28,10 +28,17 @@ tools:
   # What the model sees when a search finds nothing; written so it can be repeated to a customer.
   no_documents_bank: "I could not find that in the bank's documents."
   no_documents_own: "There are no files uploaded in this chat."
+  search_limit: "The search limit for this question is reached. Answer from the passages you already have, or say you don't have the information."
+  search_repeat: "That search repeats an earlier one in this question; use its passages."
+  search_seen: "Those passages were already provided; use them."
+guard:
+  # Wording that belongs to tool results and codes. It must never reach a customer, whoever wrote it.
+  internal_phrases: ["No processed documents", "No matching information was found", "Invalid argument:", "NO_DOCUMENTS", "NOT_VERIFIED", "INVALID_ARGUMENT", "RATE_LIMITED", "NEEDS_MORE_INFO", "UPSTREAM_ERROR", "no_good_match", "[SOURCE"]
 answers:
   not_found: "I don't have that information in the bank's documents. Would you like me to connect you with our team?"
   unverified_number: "I couldn't confirm that figure against our documents, so I won't guess. Would you like me to connect you with our team?"
   out_of_scope: "I can help with Harbourline Bank accounts, cards, cheque books, rates and policies."
+  limit_reached: "I couldn't work that out within my limits. Would you like me to connect you with our team?"
   retry_later: "I'm having trouble right now. Please try again in a moment."
   handoff: "I've passed this to our team. Your reference is {ref_no}."
   handoff_contact: "I've passed this to our team. Your reference is {ref_no}. You can also call customer service on {phone} or email {email}."

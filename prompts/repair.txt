@@ -1,5 +1,6 @@
-Your draft contained numbers that are not in the sources: {{bad_numbers}}.
-Rewrite the answer using ONLY numbers that appear in the sources below.
-If the sources do not contain the answer, say you don't have that
-information and offer a human.
+One sentence of your answer failed a check: {{bad_numbers}}.
+Sentence: {{sentence}}
+Rewrite ONLY this sentence, using ONLY numbers that appear in the passages
+below, and keep its [n] citations. If the passages do not support it, reply
+with exactly {{decline_token}} and nothing else.
 {{sources}}

@@ -47,6 +47,8 @@ agent:
   max_steps: 4
   max_tool_calls: 6
   tool_retry: 1
+  # Input tokens one turn may spend over every model step and fallback (normal turns use 2-5k). The next step that would pass it stops the turn.
+  turn_input_token_budget: 12000
   max_message_chars: 4000
 
 flow:
@@ -95,6 +97,12 @@ retrieval:
   rerank_to: 6
   parents_to_model: 5
   context_token_budget: 1200
+  # Per-turn limits across all searches of one question (the model may search more than once).
+  max_searches_per_turn: 2
+  max_passages_per_turn: 6
+  turn_context_tokens: 2000   # retrieved text one turn may send; a passage that does not fit is trimmed, then dropped
+  min_passage_tokens: 50      # a passage that would be trimmed below this is dropped
+  repeat_query_similarity: 0.7  # word overlap (Jaccard) at which a query counts as a repeat of an earlier one
   # Absolute relevance gate (not RRF rank). Measured on gemini-embedding-001 over the sample bank documents:
   # on-topic questions score 0.87+ (vector), off-topic ones at most 0.79, so 0.83 sits in the gap. Re-tune when the corpus or embedding model changes.
   min_score: 0.83             # best vector similarity needed to answer
