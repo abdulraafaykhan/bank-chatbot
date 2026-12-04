@@ -80,7 +80,7 @@ def run(argv=None, *, store=None, console=None, database=None):
                 console.print(f"{document.get('filename', document['doc_id'])} | page={row.get('page')} | {row.get('extraction_id')}", markup=False)
                 console.print('OCR: ' + row.get('ocr', {}).get('text', ''), markup=False)
                 console.print('VLM: ' + row.get('vlm', {}).get('text', ''), markup=False)
-                table(console, 'Comparison', ['Field', 'OCR', 'VLM', 'Match', 'Selected'], [(field['path'], field.get('ocr_value'), field.get('vlm_value'), field.get('match'), field.get('selected')) for field in row.get('compare', {}).get('fields', [])])
+                table(console, 'Comparison', ['Field', 'OCR', 'VLM', 'Match', 'Resolved by', 'Selected'], [(field['field'], field.get('ocr'), field.get('vlm'), field.get('match'), field.get('resolved_by'), field.get('selected')) for field in row.get('compare', {}).get('fields', [])])
                 console.print(f"selected_source={row.get('selected_source')} | {row.get('selected_reason')}", markup=False)
 
 

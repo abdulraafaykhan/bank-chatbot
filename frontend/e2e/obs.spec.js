@@ -168,6 +168,11 @@ test.describe('d) ingestion, ocr, funnels, errors, security, system', () => {
     await shoot(page, 'obs-d-ocr');
     await page.getByRole('button', { name: ui.obs.show_texts }).first().click();
     const panel = page.getByRole('dialog', { name: ui.obs.compare_title });
+    await expect(panel.getByRole('heading', { name: ui.obs.field_table })).toBeVisible();
+    await expect(panel.getByRole('table', { name: ui.obs.field_table })).toContainText(ui.obs.resolved_reread);
+    await expect(panel.getByRole('heading', { name: new RegExp('^' + ui.obs.ocr_text) })).toBeHidden();
+    await shoot(page, 'obs-d-ocr-fields');
+    await panel.getByText(ui.obs.raw_texts).click();
     await expect(panel.getByRole('heading', { name: new RegExp('^' + ui.obs.ocr_text) })).toBeVisible();
     await expect(panel.getByRole('heading', { name: new RegExp('^' + ui.obs.vlm_text) })).toBeVisible();
     await expect(panel.locator('pre').first()).toContainText('Tenure');

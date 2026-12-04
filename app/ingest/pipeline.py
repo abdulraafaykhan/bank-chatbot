@@ -193,11 +193,8 @@ class Pipeline:
                         )
                     )
                 if flags:
-                    message = (
-                        "unreadable"
-                        if any(flag["reason"] == "unreadable_image" for flag in flags)
-                        else "confirm_numbers"
-                    )
+                    reasons = {flag["reason"] for flag in flags}
+                    message = "unreadable" if "unreadable_image" in reasons else "vlm_only" if "vlm_only" in reasons else "confirm_numbers"
                     document["warnings"].append(cfg.knowledge["messages"][message])
                 log.step('INGEST', 'stage', doc=document['doc_id'], stage='chunk')
                 with log.span('CHUNK', 'build chunks', type='ingest_stage', stage='chunk', doc=document['doc_id']) as stage:

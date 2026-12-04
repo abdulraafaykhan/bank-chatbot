@@ -12,8 +12,12 @@ import styles from './Pages.module.css';
 
 const verdict = value => (value === true ? ui.obs.agree : value === false ? ui.obs.disagree : ui.obs.not_compared);
 
-/** One OCR and VLM pair: image hash and size, then both texts side by side. No image is stored, so there is no thumbnail. */
+/** One OCR and VLM pair: image hash and size, the per-field comparison first, then both raw texts (collapsed). No image is stored, so there is no thumbnail. */
+const MATCH_TONE = { match: 'success', mismatch: 'warning', ocr_only: 'neutral', vlm_only: 'neutral', unreadable: 'neutral' };
+
 function ComparePanel({ row, textAvailable, onClose }) {
+  // A difference the re-read settled is shown as such: the badge keeps the original finding, the next column says who settled it.
+  const fields = (row.field_table || []).map((item, index) => ({ ...item, id: index, tone: item.match === 'mismatch' && item.resolved_by ? 'success' : MATCH_TONE[item.match] }));
   return <Drawer open title={ui.obs.compare_title} onClose={onClose} width="900px">
     <dl className={styles.facts}>
       <div><dt>{ui.obs.col_image}</dt><dd className={styles.mono}>{row.image_hash || '–'}</dd></div>
@@ -22,10 +26,23 @@ function ComparePanel({ row, textAvailable, onClose }) {
       <div><dt>{ui.obs.col_agreement}</dt><dd>{verdict(row.agrees_with_ocr)}</dd></div>
     </dl>
     <div className={styles.badges}><DemoBadge show={row.seeded} /></div>
-    {textAvailable ? <div className={styles.compare}>
-      <div><h4>{ui.obs.ocr_text} ({num(row.ocr_chars)} {ui.obs.chars})</h4><pre>{row.ocr_text || ui.obs.not_stored}</pre></div>
-      <div><h4>{ui.obs.vlm_text} ({num(row.vlm_chars)} {ui.obs.chars})</h4><pre>{row.vlm_text || ui.obs.not_stored}</pre></div>
-    </div> : <p className={styles.hint}>{ui.obs.text_off}</p>}
+    {textAvailable ? <>
+      <h3 className={styles.panelTitle}>{ui.obs.field_table}</h3>
+      {row.field_table?.length ? <DataTable label={ui.obs.field_table} searchable={false} rows={fields} columns={[
+        // The result comes second so it stays in view when the narrow drawer scrolls the table sideways.
+        { key: 'field', label: ui.obs.col_field },
+        { key: 'match', label: ui.obs.col_match, render: item => <Badge tone={item.tone}>{ui.obs[`match_${item.match}`]}</Badge> },
+        { key: 'ocr', label: ui.obs.col_ocr, mono: true, render: item => item.ocr || '–' }, { key: 'vlm', label: ui.obs.col_vlm, mono: true, render: item => item.vlm || '–' },
+        { key: 'resolved_by', label: ui.obs.field_resolved, render: item => (item.resolved_by ? ui.obs[`resolved_${item.resolved_by}`] : '–') },
+      ]} /> : <p className={styles.hint}>{ui.obs.fields_none}</p>}
+      <details className={styles.raw}>
+        <summary>{ui.obs.raw_texts}</summary>
+        <div className={styles.compare}>
+          <div><h4>{ui.obs.ocr_text} ({num(row.ocr_chars)} {ui.obs.chars})</h4><pre>{row.ocr_text || ui.obs.not_stored}</pre></div>
+          <div><h4>{ui.obs.vlm_text} ({num(row.vlm_chars)} {ui.obs.chars})</h4><pre>{row.vlm_text || ui.obs.not_stored}</pre></div>
+        </div>
+      </details>
+    </> : <p className={styles.hint}>{ui.obs.text_off}</p>}
     <p><Link to={`/observability/traces/${row.trace_id}?tab=spans&span=${row.span_id}`}>{ui.obs.open_trace}</Link></p>
   </Drawer>;
 }

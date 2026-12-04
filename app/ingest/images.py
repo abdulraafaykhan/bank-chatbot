@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from app.config import ROOT, get_settings
+from app.ingest.fields import apply_fields, compare_fields, crop_field, finalize, render_fields, reported_confidence, resolve, summarize, table_entry
 from app.ingest.models import digest, utcnow
 from app.llm import LLMClient, QuotaExceeded, record_usage
 from app.log import log, mask_text, mask_payload
@@ -185,11 +186,26 @@ def validate_fields(structured, blocks):
     return flags
 
 
+def field_flags(fields, critical):
+    """Review flags from the per-field result. A value both sides agree on is never flagged, however it is formatted."""
+    flags = []
+    for item in fields:
+        if item["match"] == "mismatch" and not item["resolved_by"]:
+            flags.append(f"field_mismatch:{item['field']}")
+        if critical and item["selected"] is None:
+            flags.append(f"unreadable_field:{item['field']}")
+        elif critical and item["match"] == "vlm_only" and not item["resolved_by"] and any(char.isdigit() for char in item["selected"]):
+            flags.append(f"numeric_disagreement:{item['field']}")
+    return flags
+
+
 def compare_extraction(raw, selected, blocks, vlm_ran):
-    """Record cell provenance without changing the cascade's selection rule."""
+    """Table cell provenance in the shared field record; the cascade's selection and flags are decided elsewhere.
+
+    Forms and screenshots are compared field by field in app/ingest/fields.py."""
     fields = []
-    lines = ocr_lines(blocks)
     if isinstance(raw, dict) and isinstance(raw.get('rows'), list):
+        lines = ocr_lines(blocks)
         header_index = _header(lines)
         header = lines[header_index] if lines else []
         columns = raw.get('columns', [])
@@ -206,32 +222,46 @@ def compare_extraction(raw, selected, blocks, vlm_ran):
                 chosen_rows = (selected or {}).get('rows', [])
                 chosen = chosen_rows[row_index][col] if row_index < len(chosen_rows) and col < len(chosen_rows[row_index]) else None
                 match = bool(local) and value is not None and (_numbers(local) == _numbers(value) if _numbers(local) or _numbers(value) else local.casefold().strip() == str(value).casefold().strip())
-                fields.append({'path': f'row {row_index + 1} / col {columns[col] if col < len(columns) else col + 1}', 'ocr_value': mask_text(local), 'vlm_value': mask_payload(value), 'match': match, 'selected': 'vlm' if chosen is not None else 'none', 'reason': 'OCR verifies the selected value' if match else 'field is null' if chosen is None else 'VLM selected; disagreement flagged for review'})
-    elif isinstance(raw, dict):
-        local_lines = [' '.join(block[1] for block in line) for line in lines]
-        def visit(item, label=''):
-            if isinstance(item, dict) and 'value' not in item:
-                for key, child in item.items():
-                    if key not in {'confidence', 'overall_confidence', 'uncertain', 'notes', 'kind', 'type'}:
-                        visit(child, key)
-                return
-            value = item.get('value') if isinstance(item, dict) else item
-            if isinstance(value, (dict, list)):
-                return
-            local = next((line for line in local_lines if label.casefold().replace('_', ' ') in line.casefold().replace('_', ' ')), '')
-            local = re.sub(r'^\s*' + re.escape(label).replace('_', '[ _]') + r'\s*[:=]?\s*', '', local, flags=re.I)
-            match = value is not None and bool(local) and (_numbers(value) == _numbers(local) if _numbers(value) or _numbers(local) else str(value).casefold().strip() == local.casefold().strip())
-            # A value absent from OCR is nulled by postprocess_vision; record that fact.
-            chosen = 'vlm' if value is not None and (not _numbers(value) or all(number in _numbers(' '.join(local_lines)) for number in _numbers(value))) else 'none'
-            fields.append({'path': label, 'ocr_value': mask_text(local), 'vlm_value': mask_payload(value), 'match': match, 'selected': chosen, 'reason': 'OCR verifies the selected value' if match else 'not found in OCR; field nulled' if chosen == 'none' else 'VLM selected; disagreement flagged for review'})
-        visit(raw)
-    agreed = sum(field['match'] for field in fields)
-    return {'status': ('disagree' if agreed < len(fields) else 'agree') if fields else 'vlm_only' if vlm_ran and not blocks else 'ocr_only' if blocks and not vlm_ran else 'not_compared', 'agreed_count': agreed, 'disagreed_count': len(fields) - agreed, 'fields': fields}
+                fields.append(table_entry(f'row {row_index + 1} / col {columns[col] if col < len(columns) else col + 1}', local, value, match, chosen))
+    return summarize(fields, blocks, vlm_ran)
+
+
+def _redact(image, blocks):
+    """Paint the masked text over every OCR block that holds personal data, so an image sent out carries no raw identifiers."""
+    draw = ImageDraw.Draw(image)
+    for box, raw, _ in blocks:
+        masked = mask_text(raw)
+        if masked != raw:
+            bounds = (min(p[0] for p in box), min(p[1] for p in box), max(p[0] for p in box), max(p[1] for p in box))
+            draw.rectangle(bounds, fill="white")
+            draw.text(bounds[:2], masked, fill="black")
 
 
 class ImageCascade:
     def __init__(self, store, llm=None, ocr=None):
         self.store, self.llm, self.ocr = store, llm, ocr or run_ocr
+
+    def _ask_field(self, source, blocks, item, mode):
+        """One question to the model about one field, on a redacted crop; the answer, or None."""
+        redacted = source.copy()
+        _redact(redacted, blocks)
+        crop = crop_field(redacted, item["box"])
+        if crop is None:
+            return None
+        output = io.BytesIO()
+        crop.save(output, format="PNG")
+        prompt = get_settings().prompts["vlm_field"].replace("{{field}}", item["label"] or item["field"])
+        llm = self.llm or LLMClient()
+        try:
+            if self.llm is None and llm.quota.remaining()["vlm"] <= 0:
+                return None
+            # No local OCR text is passed: a re-read answer must not be nulled for differing from the first OCR pass.
+            answer = llm.vision(output.getvalue(), "image/png", prompt, mode=mode, pii_redacted=True, local_ocr="").get("structured")
+        finally:
+            if self.llm is None:
+                llm.close()
+        value = answer.get("value") if isinstance(answer, dict) else None
+        return None if value is None else str(value)
 
     def extract(self, blob: bytes, owner_key: str, *, mode: str, budget=None, doc_id=None, filename='', page=1, bbox=None, namespace=None):
         cfg = get_settings()
@@ -260,7 +290,7 @@ class ImageCascade:
                 self.store.put('extractions', {'extraction_id': extraction_id}, record)
                 return {**record['result'], 'cache_hit': True}
         settings = cfg.knowledge["images"]
-        blocks, response, text, why_ran, ocr_ran = [], {}, '', '', False
+        blocks, response, text, why_ran, ocr_ran, fields = [], {}, '', '', False, []
         if image.width * image.height < settings["decorative_min_area"]:
             result = {
                 "text": "",
@@ -292,7 +322,7 @@ class ImageCascade:
             variance = float(
                 np.var(np.asarray(image.convert("L").filter(ImageFilter.FIND_EDGES)))
             )
-            if not blocks or variance < settings["blur_variance_min"]:
+            if variance < settings["blur_variance_min"]:
                 result.update(
                     text=cfg.knowledge["messages"]["unreadable"],
                     flags=["unreadable_image"],
@@ -300,18 +330,22 @@ class ImageCascade:
                     validated=False,
                 )
             elif (
-                kind != "paragraph"
+                not blocks
+                or kind != "paragraph"
                 or critical
                 or confidence < cfg.ocr["min_confidence"]
                 or density < settings["paragraph_min_density"]
                 or len(text.split()) < settings["paragraph_min_words"]
             ):
                 log.step('VLM', 'cascade decision', why=f'{kind}; critical numbers={critical}; OCR confidence={confidence:.3f}; sparse text={density < settings["paragraph_min_density"]}')
-                why_ran = ', '.join(reason for reason, selected in [('table' if kind == 'table' else kind, kind != 'paragraph'), ('critical numbers', critical), ('low confidence', confidence < cfg.ocr['min_confidence']), ('sparse text', density < settings['paragraph_min_density'])] if selected)
+                why_ran = ', '.join(reason for reason, selected in [('no OCR text', not blocks), ('table' if kind == 'table' else kind, kind != 'paragraph' and bool(blocks)), ('critical numbers', critical), ('low confidence', confidence < cfg.ocr['min_confidence']), ('sparse text', density < settings['paragraph_min_density'])] if selected)
                 if budget is not None and not budget():
                     result.update(
                         flags=["vlm_page_limit"], needs_review=True, validated=False
                     )
+                    if not blocks:
+                        # Nothing was read locally and the model may not be asked: there is nothing to show.
+                        result.update(text=cfg.knowledge["messages"]["unreadable"], flags=["vlm_page_limit", "unreadable_image"])
                 else:
                     edges = np.asarray(image.convert("L"))[-settings["edge_margin"] :]
                     edge_cut = (
@@ -329,18 +363,9 @@ class ImageCascade:
                         if edge_cut and kind == "table"
                         else ()
                     )
-                    draw = ImageDraw.Draw(image)
-                    for box, raw, _ in blocks:
-                        masked = mask_text(raw)
-                        if masked != raw:
-                            bounds = (
-                                min(p[0] for p in box),
-                                min(p[1] for p in box),
-                                max(p[0] for p in box),
-                                max(p[1] for p in box),
-                            )
-                            draw.rectangle(bounds, fill="white")
-                            draw.text(bounds[:2], masked, fill="black")
+                    # OCR boxes are in this image's pixels; re-reads crop from this copy, and anything sent out is redacted first.
+                    source = image.copy()
+                    _redact(image, blocks)
                     if not edge_cut and blocks:
                         padding = settings["crop_padding"]
                         xs, ys = (
@@ -411,14 +436,24 @@ class ImageCascade:
                             json.dumps(response, ensure_ascii=False), encoding="utf-8"
                         )
                     structured = response.get("structured")
+                    raw_structured = response.get("raw_structured", structured)
                     if isinstance(structured, dict):
                         structured = postprocess_vision(
                             structured, text, cut_off_rows=cut_rows
                         )
-                        response["text"] = render_vision(structured)
+                        if isinstance(structured.get("rows"), list):
+                            response["text"] = render_vision(structured)
+                        else:
+                            fields = compare_fields(raw_structured, structured, ocr_lines(blocks), blocks)
+                            resolve(fields, source, self.ocr, lambda item: self._ask_field(source, blocks, item, mode))
+                            finalize(fields)
+                            apply_fields(structured, fields)
+                            response["text"] = render_fields(fields, structured)
                     flags = (
                         validate_table(structured, blocks)
                         if kind == "table"
+                        else field_flags(fields, critical)
+                        if fields
                         else validate_fields(structured, blocks)
                         if critical
                         else []
@@ -429,35 +464,50 @@ class ImageCascade:
                         flags.append("unverified_numeric_image")
                     if edge_cut:
                         flags.append("truncated")
+                    # No local text at all: whatever the model read has nothing to verify it, so it is low trust.
+                    nothing_read = not blocks and not any(item["vlm"] for item in fields)
+                    if not blocks:
+                        flags.append("unreadable_image" if nothing_read else "vlm_only")
+                    # The model's own confidence is not evidence; OCR-backed field confidences (or a fixed low value) replace it.
+                    scored = [item["confidence"] for item in fields if item["match"] != "unreadable"]
+                    final = sum(scored) / len(scored) if scored else settings["confidence"]["vlm_only"] if not blocks else confidence
+                    reported = reported_confidence(raw_structured, fields)
+                    if isinstance(structured, dict):
+                        structured["overall_confidence"] = round(final, 4)
                     result.update(
                         needs_retry=response.get("needs_retry", False),
                         processing_state="needs_retry" if response.get("needs_retry") else "done",
-                        text=response["text"],
+                        text=cfg.knowledge["messages"]["unreadable"] if nothing_read else response["text"],
                         structured=structured,
                         truncated=edge_cut or bool((structured or {}).get("truncated")),
                         method="vlm",
-                        flags=flags,
+                        flags=list(dict.fromkeys(flags)),
                         needs_review=bool(flags),
                         validated=not flags,
-                        confidence=float(
-                            (structured or {}).get("overall_confidence", confidence)
-                        ),
+                        confidence=round(final, 4),
                     )
         source = 'vlm' if result.get('structured') else result['method'] if result['method'] != 'vlm' else 'ocr'
         log.upload_details(source=source)
         result["cache_version"] = settings["cache_version"]
         result['extraction_id'] = extraction_id
-        comparison = compare_extraction(response.get('raw_structured', response.get('structured')), result.get('structured'), blocks, result['method'] == 'vlm')
+        raw_structured = response.get('raw_structured', response.get('structured'))
+        if isinstance(raw_structured, dict) and isinstance(raw_structured.get('rows'), list):
+            comparison = compare_extraction(raw_structured, result.get('structured'), blocks, result['method'] == 'vlm')
+        else:
+            comparison = summarize(fields, blocks, result['method'] == 'vlm')
         if result['method'] == 'vlm':
             with log.span('OCR', 'compare with VLM', type='vlm_compare', crop_type=result['classification'], agrees_with_ocr={'agree': True, 'disagree': False}.get(comparison['status'])):
-                log.attrs(extraction_id=extraction_id, model=response.get('model'), width=image.width, height=image.height, ocr_text=mask_text(text), vlm_text=mask_text(response.get('raw_text', response.get('text', ''))), ocr_chars=len(text), vlm_chars=len(response.get('text', '')), compare_status=comparison['status'], agreed_count=comparison['agreed_count'], disagreed_count=comparison['disagreed_count'], flags=result['flags'], image_hash=key[:8])
-        record = {**query, 'extraction_id': extraction_id, 'doc_id': doc_id, 'namespace': namespace or ('bank' if owner_key == 'bank' else 'user'), 'filename': filename, 'page': page, 'bbox': bbox, 'kind': result['classification'] if result['classification'] in {'table', 'form', 'screenshot', 'paragraph', 'handwriting'} else 'screenshot', 'ocr': {'ran': bool(blocks), 'avg_confidence': sum(float(block[2]) for block in blocks) / len(blocks) if blocks else 0, 'text': mask_text(text), 'blocks': [{'text': mask_text(block[1]), 'conf': float(block[2]), 'bbox': np.asarray(block[0]).tolist()} for block in blocks]}, 'vlm': {'ran': result['method'] == 'vlm', 'why_ran': why_ran, 'model': response.get('model', getattr(cfg.models, f'vlm_{mode}')) if response else None, 'text': mask_text(response.get('raw_text', response.get('text', ''))), 'structured': result.get('structured'), 'confidence': result['confidence'] if result['method'] == 'vlm' else None}, 'compare': comparison, 'selected_source': source if source in {'ocr', 'vlm'} else 'none', 'selected_reason': 'VLM selected; OCR validation flags retained' if source == 'vlm' and result['flags'] else 'VLM selected; OCR verifies numbers' if source == 'vlm' else 'Local OCR selected' if source == 'ocr' else 'Decorative image skipped', 'flags': result['flags'], 'needs_review': result['needs_review'], "result": result, "created_at": utcnow(), 'expires_at': None}
+                log.attrs(extraction_id=extraction_id, model=response.get('model'), width=image.width, height=image.height, ocr_text=mask_text(text), vlm_text=mask_text(response.get('raw_text', response.get('text', ''))), ocr_chars=len(text), vlm_chars=len(response.get('text', '')), compare_status=comparison['status'], agreed_count=comparison['agreed_count'], disagreed_count=comparison['disagreed_count'], flags=result['flags'], image_hash=key[:8],
+                          field_table=[{name: item[name] for name in ('field', 'ocr', 'vlm', 'match', 'resolved_by')} for item in comparison['fields']])
+        record = {**query, 'extraction_id': extraction_id, 'doc_id': doc_id, 'namespace': namespace or ('bank' if owner_key == 'bank' else 'user'), 'filename': filename, 'page': page, 'bbox': bbox, 'kind': result['classification'] if result['classification'] in {'table', 'form', 'screenshot', 'paragraph', 'handwriting'} else 'screenshot', 'ocr': {'ran': bool(blocks), 'avg_confidence': sum(float(block[2]) for block in blocks) / len(blocks) if blocks else 0, 'text': mask_text(text), 'blocks': [{'text': mask_text(block[1]), 'conf': float(block[2]), 'bbox': np.asarray(block[0]).tolist()} for block in blocks]}, 'vlm': {'ran': result['method'] == 'vlm', 'why_ran': why_ran, 'model': response.get('model', getattr(cfg.models, f'vlm_{mode}')) if response else None, 'text': mask_text(response.get('raw_text', response.get('text', ''))), 'structured': result.get('structured'), 'confidence': result['confidence'] if result['method'] == 'vlm' else None,
+                                              # What the model claimed about itself: kept to debug it, never used for selection or display.
+                                              'reported_confidence': reported_confidence(raw_structured, fields) if result['method'] == 'vlm' else None}, 'compare': comparison, 'selected_source': source if source in {'ocr', 'vlm'} else 'none', 'selected_reason': 'VLM selected; OCR validation flags retained' if source == 'vlm' and result['flags'] else 'VLM selected; OCR verifies numbers' if source == 'vlm' else 'Local OCR selected' if source == 'ocr' else 'Decorative image skipped', 'flags': result['flags'], 'needs_review': result['needs_review'], "result": result, "created_at": utcnow(), 'expires_at': None}
         if owner_key != "bank":
             record["expires_at"] = utcnow() + timedelta(
                 hours=cfg.retention["image_cache_hours"]
             )
         record['ocr']['ran'] = ocr_ran
-        nulled = [field['path'] for field in comparison['fields'] if field['selected'] == 'none']
+        nulled = [item['field'] for item in comparison['fields'] if item['selected'] is None and item['match'] != 'unreadable']
         if nulled:
             record['selected_reason'] += '; fields left null after OCR/geometry checks: ' + ', '.join(nulled)
         self.store.put("extractions", {'extraction_id': extraction_id}, record)

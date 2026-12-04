@@ -31,6 +31,12 @@ AUTHED = ['greeting', 'faq', 'auth_start', 'otp', 'balance', 'statement', 'chequ
 SPECIAL = ['fallback', 'fallback', 'fallback', 'error', 'slow', 'slow', 'repair', 'limit', 'escalate']
 START_AT = datetime.now(timezone.utc) - timedelta(days=7)
 OCR_TEXT = 'Tenure General Senior\n12 months 7.10% 7.60%\n24 months 7.25% 7.75%\n36 months 7.30% 7.80%'
+# Per-field table of one comparison: a settled difference (re-read) when the two agree, an unsettled one when they do not.
+FIELD_TABLE = [{'field': 'row 1 / col General', 'ocr': '7.10%', 'vlm': '7.10%', 'match': 'match', 'resolved_by': None},
+               {'field': 'row 1 / col Senior', 'ocr': '7.60%', 'vlm': '7.60%', 'match': 'match', 'resolved_by': None},
+               {'field': 'row 2 / col General', 'ocr': '7.2S%', 'vlm': '7.25%', 'match': 'mismatch', 'resolved_by': 'reread'},
+               {'field': 'row 3 / col Senior', 'ocr': None, 'vlm': '7.80%', 'match': 'vlm_only', 'resolved_by': None}]
+FIELD_TABLE_DISAGREE = [{**FIELD_TABLE[0], 'vlm': '7.40%', 'match': 'mismatch'}, *FIELD_TABLE[1:3]]
 VLM_TEXT = '| Tenure | General | Senior |\n|---|---|---|\n| 12 months | 7.10% | 7.60% |\n| 24 months | 7.25% | 7.75% |\n| 36 months | 7.30% | 7.80% |'
 
 
@@ -285,7 +291,7 @@ class Seeder:
                     model = self.cfg.models.vlm_online
                     t.llm(model, rng.randint(900, 1600), rng.randint(200, 700), rng.uniform(2500, 7000), role='vision', estimated=False)
                     t.spans[-2]['type'] = 'vlm'
-                    t.add('vlm_compare', 'compare with VLM', 'OCR', 0.5, crop_type='table', agrees_with_ocr=agrees, model=model, ocr_chars=len(OCR_TEXT), vlm_chars=len(VLM_TEXT), compare_status='agree' if agrees else 'disagree', image_hash=image_hash, width=1200, height=800, ocr_text=OCR_TEXT, vlm_text=VLM_TEXT if agrees else VLM_TEXT.replace('7.10%', '[unreadable]'), extraction_id='ext_' + image_hash)
+                    t.add('vlm_compare', 'compare with VLM', 'OCR', 0.5, crop_type='table', agrees_with_ocr=agrees, model=model, ocr_chars=len(OCR_TEXT), vlm_chars=len(VLM_TEXT), compare_status='agree' if agrees else 'disagree', image_hash=image_hash, width=1200, height=800, ocr_text=OCR_TEXT, vlm_text=VLM_TEXT if agrees else VLM_TEXT.replace('7.10%', '7.40%'), field_table=FIELD_TABLE if agrees else FIELD_TABLE_DISAGREE, extraction_id='ext_' + image_hash)
         with t.group('ingest_stage', 'chunk', 'CHUNK', stage='chunk', chunks=rng.randint(6, 30), sections=4):
             t.t += rng.uniform(5, 40)
         with t.group('ingest_stage', 'embed', 'EMBED', stage='embed', count=12):

@@ -471,6 +471,21 @@
     "vlm_errors_note": "Failed vision calls fall back to local OCR text.",
     "vlm_model": "Vision model",
     "vlm_text": "VLM text",
+    "col_field": "Field",
+    "col_match": "Result",
+    "col_ocr": "OCR value",
+    "col_vlm": "VLM value",
+    "field_resolved": "Resolved by",
+    "field_table": "Field comparison",
+    "fields_none": "No per-field comparison was stored for this image.",
+    "match_match": "match",
+    "match_mismatch": "mismatch",
+    "match_ocr_only": "OCR only",
+    "match_unreadable": "unreadable",
+    "match_vlm_only": "VLM only",
+    "raw_texts": "Raw OCR and VLM text",
+    "resolved_reread": "re-read",
+    "resolved_vlm_single": "single-field question",
     "row_one": "1 row"
   }
 }

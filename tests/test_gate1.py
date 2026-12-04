@@ -264,6 +264,8 @@ def test_numeric_screenshot_mismatch_requires_confirmation(store, sandbox):
     blocks = [
         (box, "Payment amount 7.10%", confidence) for box, _, confidence in blocks
     ]
+    # OCR reads the page once; the zoomed re-read of the field finds nothing, so nothing settles the mismatch.
+    reads = iter([blocks])
 
     def vision(*args, **kwargs):
         assert kwargs["mode"] == "online"
@@ -274,7 +276,7 @@ def test_numeric_screenshot_mismatch_requires_confirmation(store, sandbox):
         }
 
     result = ImageCascade(
-        store, SimpleNamespace(vision=vision), lambda image: blocks
+        store, SimpleNamespace(vision=vision), lambda image: next(reads, [])
     ).extract(blob, "session_x", mode="online")
     assert result["structured"]["amount"]["value"] is None
     assert result["needs_review"] and any(

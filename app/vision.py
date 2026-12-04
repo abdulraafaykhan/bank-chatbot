@@ -89,7 +89,7 @@ def postprocess_vision(
             or "," in stripped
         ):
             return value
-        if local_ocr and stripped not in ocr_numbers:
+        if local_ocr and stripped.replace(",", "") not in {known.replace(",", "") for known in ocr_numbers}:
             log.step("VERIFY", "vision numeric field absent from crop OCR", why='the number is not present in this crop; leave it null')
             return None
         return normalized

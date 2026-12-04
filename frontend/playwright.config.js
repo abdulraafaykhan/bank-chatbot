@@ -14,6 +14,8 @@ export default defineConfig({
   webServer: {
     command: '.venv\\Scripts\\python.exe scripts\\ui_fixture.py',
     cwd: '..',
+    // The server prints a box-drawing log tree; a piped Windows console would fail on it under the default code page.
+    env: { PYTHONIOENCODING: 'utf-8' },
     url: 'http://127.0.0.1:8001/',
     reuseExistingServer: true,
     // The first import of crewai on Windows is slow.

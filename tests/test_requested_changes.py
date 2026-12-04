@@ -277,7 +277,9 @@ def test_item6_cached_pdf_extractions_chunks_and_vector_reuse(monkeypatch, tmp_p
     # Keep distinct lines so fields are compared against their own OCR labels.
     slip_blocks[1] = ([[20, 150], [300, 150], [300, 175], [20, 175]], 'Amount: 1250', .99)
     slip_fake = FakeLLM([json.dumps({'fields': {'Ref': {'value': '482913'}, 'Amount': {'value': '1258'}}, 'overall_confidence': .99})])
-    ImageCascade(store, slip_fake, lambda image: slip_blocks).extract(slip_blob, 'bank', mode='ingest', doc_id='offline-slip', filename='offline-slip.png')
+    # OCR reads the page once; the zoomed re-read of the differing field finds nothing, so the mismatch stays flagged.
+    reads = iter([slip_blocks])
+    ImageCascade(store, slip_fake, lambda image: next(reads, [])).extract(slip_blob, 'bank', mode='ingest', doc_id='offline-slip', filename='offline-slip.png')
     store.put('documents', {'doc_id': 'offline-slip'}, {'doc_id': 'offline-slip', 'filename': 'offline-slip.png'})
     slip = store.one('extractions', {'doc_id': 'offline-slip'})
     assert slip['compare']['agreed_count'] >= 1 and slip['compare']['disagreed_count'] >= 1

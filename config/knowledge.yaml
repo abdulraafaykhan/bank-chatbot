@@ -16,7 +16,7 @@ images:
   crop_padding: 12
   edge_margin: 8
   edge_ink_pixels: 20
-  cache_version: 2
+  cache_version: 3
   paragraph_min_words: 8
   paragraph_min_density: 0.00001
   blur_variance_min: 8
@@ -26,6 +26,27 @@ images:
   table_keywords: [tenure, general, senior, effective, rate, segment]
   form_keywords: [account, beneficiary, utr, reference, payment, balance]
   chart_keywords: [chart, axis, growth, trend]
+  # --- field-level OCR/VLM comparison (app/ingest/fields.py)
+  # One entry per field. The aliases are the spellings a slip may print as a label AND the names the model may use for the field.
+  fields:
+    amount: {type: amount, title: Amount, aliases: ["payment amount", "amount paid", "paid amount", "txn amount", "transaction amount", "total amount", "amount debited", "amount credited", debited, credited]}
+    date: {type: date, title: Date, aliases: ["payment date", "transaction date", "txn date", "date and time", "paid on", "value date"]}
+    reference: {type: id, title: Reference, aliases: [utr, "utr no", "utr number", "reference no", "reference number", "ref no", "ref number", "transaction id", "txn id", "transaction reference", "reference id", rrn]}
+    status: {type: text, title: Status, aliases: ["payment status", "transaction status", result]}
+    account: {type: id, title: Account, aliases: ["account number", "account no", "a/c no", "a/c number", "beneficiary account", "to account", "from account", "debit account", "credit account", "account digits"]}
+    name: {type: text, title: Name, aliases: [beneficiary, "beneficiary name", payee, "paid to", "paid by", sender, receiver, "sender name", "receiver name", "account holder"]}
+  default_type: text                  # type of a field the dictionary does not know
+  skip_keys: [kind, type, truncated, notes, footnotes, footnote, uncertain, confidence, overall_confidence]
+  # Characters a slip font makes ambiguous, folded together when ids are compared (case is always ignored).
+  confusables: {o: "0", l: "1", i: "1"}
+  date_formats: ["%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d %b %Y", "%d %B %Y", "%b %d %Y", "%B %d %Y", "%d/%m/%y", "%d-%b-%Y", "%d.%m.%Y"]
+  # Field confidence comes from OCR block confidence when OCR vouches for the value; these apply when it does not. The model's own confidence is never used.
+  confidence: {vlm_only: 0.5, mismatch: 0.3}
+  # A field that differs is looked at again before it is flagged: zoomed local OCR first, then one question to the model.
+  reread: {max_fields: 3, padding: 16, upscale_width: 600, vlm_single_max: 2}
+  unverified_marker: " (unverified)"   # appended to a number only the model read
+  unreadable_marker: "[unreadable]"
+  note_label: "Note"
 embedding:
   batch_size: 16
   retry_attempts: 3
@@ -66,6 +87,7 @@ worker:
   shutdown_seconds: 10
 messages:
   unreadable: "I cannot read this image reliably. Please send a clearer crop."
+  vlm_only: "Only the vision model could read this image, so please confirm any numbers before relying on them."
   confirm_numbers: "The image readings disagree. Please confirm the value before using it."
   partial: "Processed {done} of {total} pages; the remaining pages exceed the upload limit."
   chunks_partial: "Only the chunks within your upload allowance were processed."
