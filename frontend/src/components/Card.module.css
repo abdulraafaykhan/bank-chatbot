@@ -10,3 +10,5 @@
 .success { color: var(--data-3); }
 .danger { color: var(--color-danger); }
 .warning { color: var(--data-2); }
+.linked { text-decoration: none; transition: border-color var(--transition); }
+.linked:hover { border-color: var(--color-accent); }

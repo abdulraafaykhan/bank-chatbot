@@ -2,14 +2,19 @@
 .search { display: flex; align-items: center; gap: var(--space-2); color: var(--color-text-faint); max-width: 320px; }
 .search > div { flex: 1; }
 .scroll { overflow: auto; max-height: 420px; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
-table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+table { width: 100%; min-width: 400px; border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 th { position: sticky; top: 0; z-index: 1; background: var(--color-surface-sunken); text-align: left; padding: 0; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
 .sortButton { display: inline-flex; align-items: center; gap: var(--space-1); width: 100%; min-height: var(--control-height-sm); padding: 0 var(--space-3); border: 0; background: transparent; color: var(--color-text-muted); font-size: var(--text-xs); font-weight: var(--weight-semibold); text-transform: uppercase; letter-spacing: 0.04em; }
 .right, .right .sortButton { text-align: right; justify-content: flex-end; }
-td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); vertical-align: top; max-width: 360px; overflow-wrap: anywhere; }
+td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); vertical-align: top; max-width: 360px; overflow-wrap: break-word; }
 tr:last-child td { border-bottom: 0; }
 .clickable { cursor: pointer; }
 .clickable:hover td { background: var(--color-surface-sunken); }
-.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
+.mono { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); }
 .skeletons { display: flex; flex-direction: column; gap: var(--space-2); }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.tools > * { min-width: 0; }
+.link { color: inherit; text-decoration: none; font-weight: var(--weight-medium); }
+.link:hover { color: var(--color-link); text-decoration: underline; }
+.noMatch { padding: var(--space-4); color: var(--color-text-muted); text-align: center; font-size: var(--text-sm); }

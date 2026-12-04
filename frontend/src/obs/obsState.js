@@ -1,0 +1,62 @@
+import { createContext, useContext } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router';
+import ui from '../../../config/ui.json';
+import { rangeQuery } from '../components/TimeRangePicker.jsx';
+import { obsGet } from './obsApi.js';
+
+export const ObsContext = createContext(null);
+export const useObs = () => useContext(ObsContext);
+
+const FILTER_KEYS = ['session_id', 'model', 'tool', 'status'];
+
+/**
+ * The shared filters live in the URL (?range=24h&model=...&live=1) so every view can be linked, reloaded and
+ * reached from a chart or row click. api() gives the query for /api/obs/*; link() builds a URL that keeps them.
+ */
+export function useFilters() {
+  const [params, setParams] = useSearchParams();
+  const range = params.get('range') || ui.obs.default_range, from = params.get('from') || '', to = params.get('to') || '';
+  const values = Object.fromEntries(FILTER_KEYS.map(key => [key, params.get(key) || '']));
+  const key = JSON.stringify([range, from, to, values]);
+  const api = () => ({ ...(from && to ? { from, to } : rangeQuery(range)), ...Object.fromEntries(FILTER_KEYS.filter(name => values[name]).map(name => [name, values[name]])) });
+  const set = updates => setParams(old => {
+    const next = new URLSearchParams(old);
+    for (const [name, value] of Object.entries(updates)) (value ? next.set(name, value) : next.delete(name));
+    return next;
+  }, { replace: true });
+  const link = (path, extra = {}) => {
+    const next = new URLSearchParams();
+    for (const name of ['range', 'from', 'to', ...FILTER_KEYS]) if (params.get(name)) next.set(name, params.get(name));
+    for (const [name, value] of Object.entries(extra)) (value ? next.set(name, value) : next.delete(name));
+    if (extra.from || extra.to) next.delete('range');
+    const query = next.toString();
+    return `/observability/${path}${query ? `?${query}` : ''}`;
+  };
+  return { range, from, to, hasRange: params.has('range') || !!(from && to), live: params.get('live') === '1', ...values, key, api, set, link };
+}
+
+const refetch = filters => (filters.live ? ui.obs.live_ms : false);
+
+/** One GET against /api/obs/<path> with the shared filters; `extra` adds or overrides query parameters. */
+export function useObsQuery(path, extra = {}) {
+  const { token, filters } = useObs();
+  return useQuery({ queryKey: ['obs', path, token, filters.key, extra], queryFn: () => obsGet(token, path, { ...filters.api(), ...extra }), refetchInterval: refetch(filters) });
+}
+
+/** Cursor-paginated list: `items` accumulates, fetchNextPage loads more (the server cursor is opaque). */
+export function useObsPages(path) {
+  const { token, filters } = useObs();
+  return useInfiniteQuery({
+    queryKey: ['obs', 'pages', path, token, filters.key], initialPageParam: undefined, refetchInterval: refetch(filters),
+    queryFn: ({ pageParam }) => obsGet(token, path, { ...filters.api(), limit: ui.obs.page_size, cursor: pageParam }),
+    getNextPageParam: last => last.next_cursor || undefined,
+    select: data => ({ items: data.pages.flatMap(page => page.items), meta: data.pages[0].meta }),
+  });
+}
+
+/** One record by id (a trace or a session); not affected by the time range or filters. */
+export function useObsDetail(path) {
+  const { token } = useObs();
+  return useQuery({ queryKey: ['obs', 'detail', path, token], queryFn: () => obsGet(token, path) });
+}

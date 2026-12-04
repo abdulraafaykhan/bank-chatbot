@@ -25,12 +25,12 @@ PAGES = {
     '/api/obs/traces': {'meta', 'items', 'next_cursor'},
     '/api/obs/llm': {'meta', 'models', 'fallback_matrix', 'fallback_chains', 'context', 'quota_headroom', 'tokens'},
     '/api/obs/tools': {'meta', 'tools', 'never_called', 'limit_hits', 'visibility'},
-    '/api/obs/rag': {'meta', 'retrieval', 'score_distribution', 'top_docs', 'never_retrieved', 'weak_queries', 'citations', 'lookup_rate'},
+    '/api/obs/rag': {'meta', 'retrieval', 'score_distribution', 'top_docs', 'never_retrieved', 'weak_queries', 'recent_searches', 'citations', 'lookup_rate'},
     '/api/obs/ingestion': {'meta', 'jobs', 'stage_timings', 'failures', 'stuck', 'uploads'},
-    '/api/obs/ocr': {'meta', 'ocr', 'vlm', 'agreement_rate', 'comparisons'},
+    '/api/obs/ocr': {'meta', 'ocr', 'vlm', 'agreement_rate', 'comparisons', 'text_available'},
     '/api/obs/funnels': {'meta', 'auth', 'flows', 'escalations'},
     '/api/obs/errors': {'meta', 'items', 'next_cursor'},
-    '/api/obs/security': {'meta', 'checks'},
+    '/api/obs/security': {'meta', 'content_available', 'checked', 'checks'},
     '/api/obs/system': {'meta', 'snapshots', 'db_latency', 'queue', 'app'},
 }
 
@@ -192,7 +192,7 @@ def test_llm_page(client, seeded):
     assert sum(m['calls'] for m in body['models']) == total
     assert body['fallback_matrix'] and {'from', 'to', 'count'} == set(body['fallback_matrix'][0])
     assert body['fallback_chains'] and body['fallback_chains'][0]['answered_by']
-    assert {'p50', 'p95', 'p99'} <= set(body['models'][0]['latency_ms']) and body['models'][0]['ttft_ms'] is None
+    assert {'p50', 'p95', 'p99'} <= set(body['models'][0]['latency_ms']) and 'ttft_ms' not in body['models'][0]
     assert any(m['errors_by_type'] for m in body['models']) and {r['kind'] for r in body['quota_headroom']} == {'llm', 'embed', 'vlm'}
     assert body['tokens']['reported']['calls'] > 0
 
@@ -257,3 +257,28 @@ def test_security_detects_what_it_must(client, seeded):
     checks = {c['id']: c for c in get(client, '/api/obs/security').json()['checks']}
     assert checks['account_tool_without_auth']['count'] == 1 and not checks['account_tool_without_auth']['ok']
     assert checks['identity_mismatch']['count'] == 1 and checks['injection_like_text']['count'] == 1 and checks['unmasked_numbers']['count'] == 1
+
+
+def test_security_reports_what_was_checked_and_is_unavailable_without_content(client, seeded):
+    body = get(client, '/api/obs/security').json()
+    assert body['content_available'] and body['checked']['turns'] > 0 and body['checked']['tool_calls'] > 0
+    checks = {c['id']: c for c in body['checks']}
+    assert checks['account_tool_without_auth']['checked']['tool_calls'] <= body['checked']['tool_calls'] and checks['unmasked_numbers']['checked']['turns'] > 0
+    get_settings().observability.store_content = False
+    off = {c['id']: c for c in get(client, '/api/obs/security').json()['checks']}
+    for name in ('identity_mismatch', 'injection_like_text', 'unmasked_numbers'):
+        assert off[name]['available'] is False and off[name]['count'] is None and off[name]['ok'] is None
+    assert off['account_tool_without_auth']['available'] and off['account_tool_without_auth']['ok'] is True
+
+
+def test_demo_rows_are_flagged_and_ocr_pairs_carry_both_texts(client, seeded):
+    assert all(item['seeded'] for item in get(client, '/api/obs/traces', limit=50).json()['items'])
+    assert all(item['seeded'] for item in get(client, '/api/obs/sessions').json()['items'])
+    first = get(client, '/api/obs/ocr').json()['comparisons'][0]
+    assert first['seeded'] and first['image_hash'] and first['width'] and 'Tenure' in first['ocr_text'] and first['vlm_text']
+    assert get(client, '/api/obs/overview').json()['recent_errors'][0]['seeded']
+
+
+def test_every_overview_kpi_has_a_sparkline(client):
+    spark = get(client, '/api/obs/overview').json()['sparklines']
+    assert {'turns', 'sessions', 'error_rate', 'p95_ms', 'tokens_in', 'shadow_cost_usd', 'fallback_rate', 'escalation_rate', 'code_only_share'} <= set(spark)

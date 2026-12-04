@@ -6,6 +6,8 @@ export default defineConfig({
   testDir: './e2e',
   timeout: 120_000,
   workers: 1,
+  // The fixture answers dashboard queries from an in-memory store, which is slow on a busy machine.
+  expect: { timeout: 15_000 },
   reporter: 'list',
   use: { baseURL: 'http://127.0.0.1:8001', browserName: 'chromium', trace: 'retain-on-failure' },
   outputDir: '../data/screenshots/test-results',

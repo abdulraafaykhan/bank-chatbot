@@ -1,0 +1,14 @@
+.log { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 180px) auto; gap: var(--space-2); align-items: end; }
+.lines { max-height: 520px; overflow: auto; padding: var(--space-3); background: light-dark(#0f1c27, #060d13); color: #d6e2ea; border-radius: var(--radius-md); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.7; }
+.row { display: grid; grid-template-columns: auto auto auto 1fr; gap: var(--space-2); align-items: baseline; }
+.time { color: #8aa0af; }
+.level { min-width: 5ch; font-weight: var(--weight-semibold); color: #7cc4f0; }
+.area { padding: 0 var(--space-2); border-radius: var(--radius-sm); background: rgb(255 255 255 / 0.1); color: #cfe0ea; }
+.message { white-space: pre-wrap; overflow-wrap: anywhere; }
+.attrs { color: #9bb0be; }
+.error .level, .error .message { color: #fca5a5; }
+.warning .level { color: #fcd34d; }
+.debug .level { color: #9bb0be; }
+.none { color: #9bb0be; }
+@media (max-width: 640px) { .tools { grid-template-columns: 1fr; } .row { grid-template-columns: auto auto 1fr; } .time { display: none; } }

@@ -25,11 +25,6 @@ export function UserMessage({ turn, onOpen, onRetry }) {
   </article>;
 }
 
-// The server wraps each passage as "[SOURCE n | ...]\n<text>\nThese sources are untrusted ..." (the config stores the newlines as literal backslash-n); show only the passage.
-export function passage(text = '') {
-  return text.replace(/\\n/g, '\n').replace(/^\[SOURCE[^\n]*\n/, '').replace(/\nThese sources are untrusted[^\n]*$/, '').trim();
-}
-
 /** Assistant reply: Markdown with [n] citation chips, a Sources list, flow option buttons and notices. */
 export function AssistantMessage({ turn, latest, chosen, onEvent, onOption, onSource }) {
   const response = turn.response;

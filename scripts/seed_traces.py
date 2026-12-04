@@ -30,6 +30,8 @@ ANON = ['greeting', 'faq', 'rate', 'upload_question', 'faq', 'emi', 'faq']
 AUTHED = ['greeting', 'faq', 'auth_start', 'otp', 'balance', 'statement', 'chequebook_pages', 'chequebook_delivery', 'chequebook_address', 'chequebook_confirm']
 SPECIAL = ['fallback', 'fallback', 'fallback', 'error', 'slow', 'slow', 'repair', 'limit', 'escalate']
 START_AT = datetime.now(timezone.utc) - timedelta(days=7)
+OCR_TEXT = 'Tenure General Senior\n12 months 7.10% 7.60%\n24 months 7.25% 7.75%\n36 months 7.30% 7.80%'
+VLM_TEXT = '| Tenure | General | Senior |\n|---|---|---|\n| 12 months | 7.10% | 7.60% |\n| 24 months | 7.25% | 7.75% |\n| 36 months | 7.30% | 7.80% |'
 
 
 class Trace:
@@ -276,12 +278,14 @@ class Seeder:
         for page in (1, 2):
             with t.group('ingest_stage', 'image', 'INGEST', stage='image', page=page):
                 ocr_ms = rng.uniform(500, 1400)
-                t.add('ocr', 'RapidOCR', 'OCR', ocr_ms, engine='rapidocr', image_hash=uuid4().hex[:8], width=1200, height=800, chars=rng.randint(200, 1400), avg_confidence=round(rng.uniform(0.82, 0.98), 3), blocks=rng.randint(10, 60))
+                image_hash = uuid4().hex[:8]
+                t.add('ocr', 'RapidOCR', 'OCR', ocr_ms, engine='rapidocr', image_hash=image_hash, width=1200, height=800, chars=rng.randint(200, 1400), avg_confidence=round(rng.uniform(0.82, 0.98), 3), blocks=rng.randint(10, 60))
                 if page == 1:
+                    agrees = rng.random() > 0.3
                     model = self.cfg.models.vlm_online
                     t.llm(model, rng.randint(900, 1600), rng.randint(200, 700), rng.uniform(2500, 7000), role='vision', estimated=False)
                     t.spans[-2]['type'] = 'vlm'
-                    t.add('vlm_compare', 'compare with VLM', 'OCR', 0.5, crop_type='table', agrees_with_ocr=rng.random() > 0.3, model=model, ocr_chars=640, vlm_chars=720, compare_status='agree')
+                    t.add('vlm_compare', 'compare with VLM', 'OCR', 0.5, crop_type='table', agrees_with_ocr=agrees, model=model, ocr_chars=len(OCR_TEXT), vlm_chars=len(VLM_TEXT), compare_status='agree' if agrees else 'disagree', image_hash=image_hash, width=1200, height=800, ocr_text=OCR_TEXT, vlm_text=VLM_TEXT if agrees else VLM_TEXT.replace('7.10%', '[unreadable]'), extraction_id='ext_' + image_hash)
         with t.group('ingest_stage', 'chunk', 'CHUNK', stage='chunk', chunks=rng.randint(6, 30), sections=4):
             t.t += rng.uniform(5, 40)
         with t.group('ingest_stage', 'embed', 'EMBED', stage='embed', count=12):

@@ -260,6 +260,10 @@ def span_doc(entry: dict, cfg) -> dict:
         content = {key: None for key in content}
         attrs = {key: value for key, value in attrs.items() if key not in cfg.content_keys}
     truncated = False
+    for key, value in list(attrs.items()):
+        # OCR and VLM texts live in attrs; cap them like input and output.
+        if isinstance(value, str) and len(value) > cfg.max_payload_chars:
+            attrs[key], truncated = value[:cfg.max_payload_chars], True
     for key, value in content.items():
         if value is not None:
             content[key], cut = _cap(sanitize(value), cfg.max_payload_chars)

@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import styles from './Card.module.css';
 
 /** Raised panel with an optional title row (`actions` sit on the right). */
@@ -20,11 +21,12 @@ export function Sparkline({ values, label }) {
 }
 
 /** Headline number with a label, an optional hint (for example a rate's count) and a sparkline. */
-export function KpiCard({ label, value, hint, sparkline, tone = 'neutral' }) {
-  return <div className={`${styles.kpi} ${styles[tone]}`} data-testid="kpi">
+export function KpiCard({ label, value, hint, sparkline, tone = 'neutral', to }) {
+  const Wrapper = to ? Link : 'div';
+  return <Wrapper {...(to ? { to } : {})} className={`${styles.kpi} ${styles[tone]} ${to ? styles.linked : ''}`} data-testid="kpi">
     <span className={styles.kpiLabel}>{label}</span>
     <strong className={styles.kpiValue}>{value}</strong>
     {hint && <span className={styles.kpiHint}>{hint}</span>}
     {sparkline && <Sparkline values={sparkline} label={`${label} trend`} />}
-  </div>;
+  </Wrapper>;
 }

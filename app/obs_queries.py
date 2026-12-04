@@ -225,6 +225,17 @@ def overview(store, f: Filters) -> dict:
                'p50_ms': percentile([r['duration_ms'] for r in rows], 50), 'p95_ms': percentile([r['duration_ms'] for r in rows], 95),
                'tokens_in': sum(r['tokens_in'] for r in rows), 'tokens_out': sum(r['tokens_out'] for r in rows),
                'cost_usd_est': round(sum(r['cost_usd_est'] for r in rows), 6), 'shadow_cost_usd': round(sum(r['shadow_cost_usd'] for r in rows), 6)} for i, rows in enumerate(groups)]
+    # Every KPI gets a sparkline, so the series also carries per-bucket rates and session counts.
+    started = [0] * count
+    escalated = [0] * count
+    for session in sessions:
+        index = bucket_index(f, width, session['started_at'])
+        if 0 <= index < count:
+            started[index] += 1
+            escalated[index] += bool(session.get('escalated'))
+    for point, rows, opened, escalations in zip(series, groups, started, escalated):
+        point.update(sessions=opened, fallback_rate=rate(sum(bool(r['fallback_used']) for r in rows), len(rows)), escalation_rate=rate(escalations, opened),
+                     code_only_share=rate(sum(r.get('path') in CODE_ONLY_PATHS for r in rows), len(rows)), error_rate=rate(point['errors'], len(rows)))
     sparklines = {key: [point[key] for point in series] for key in series[0] if key != 't'} if series else {}
     shares: dict[str, dict] = {}
     for span in q.spans(MODEL_SPANS, trace_ids=[r['trace_id'] for r in turns] if q.scoped() else None):
@@ -238,8 +249,8 @@ def overview(store, f: Filters) -> dict:
     return {
         'meta': q.meta(), 'kpis': kpis, 'sparklines': sparklines, 'series': series, 'model_share': model_share,
         'warnings': warnings(store, kpis, turns),
-        'recent_errors': [{'trace_id': r['trace_id'], 'started_at': iso(r['started_at']), 'session_id': r.get('session_id'), 'error_summary': r.get('error_summary')} for r in failing[:10]],
-        'slowest_turns': [{'trace_id': r['trace_id'], 'started_at': iso(r['started_at']), 'duration_ms': r['duration_ms'], 'status': r['status'], 'user_message': (r.get('user_message') or '')[:120] or None}
+        'recent_errors': [{'trace_id': r['trace_id'], 'started_at': iso(r['started_at']), 'session_id': r.get('session_id'), 'error_summary': r.get('error_summary'), 'seeded': bool(r.get('seeded'))} for r in failing[:10]],
+        'slowest_turns': [{'trace_id': r['trace_id'], 'started_at': iso(r['started_at']), 'duration_ms': r['duration_ms'], 'status': r['status'], 'user_message': (r.get('user_message') or '')[:120] or None, 'seeded': bool(r.get('seeded'))}
                           for r in sorted(turns, key=lambda r: -r['duration_ms'])[:10]],
     }
 
@@ -274,7 +285,7 @@ def trace_row(row: dict) -> dict:
             'duration_ms': row['duration_ms'], 'status': row['status'], 'path': row.get('path'), 'auth_state': row.get('auth_state'), 'models_used': row.get('models_used', []),
             'fallback_used': row.get('fallback_used', False), 'tokens_in': row.get('tokens_in', 0), 'tokens_out': row.get('tokens_out', 0), 'cost_usd_est': row.get('cost_usd_est', 0),
             'shadow_cost_usd': row.get('shadow_cost_usd', 0), 'tool_calls': row.get('tool_calls', 0), 'limits_hit': row.get('limits_hit', []), 'error_summary': row.get('error_summary'),
-            'http_status': row.get('http_status'), 'docs': row.get('docs', []), 'user_message': (row.get('user_message') or '')[:160] or None}
+            'http_status': row.get('http_status'), 'docs': row.get('docs', []), 'user_message': (row.get('user_message') or '')[:160] or None, 'seeded': bool(row.get('seeded'))}
 
 
 def traces(store, f: Filters) -> dict:
@@ -290,7 +301,7 @@ def trace_detail(store, trace_id: str) -> dict | None:
 
     trace: the stored row. conversation: [{role, text}]. spans: waterfall rows ordered by start with
     offset_ms (from trace start), depth, plus the stored input/output/attrs/error. events: the Log tab lines.
-    tools_shown: {names, reason}. limits: {reasoning_steps: {used, limit}, tool_calls: {used, limit}}.
+    tools_shown: {names, reason, hidden (configured tools the model was not shown)}. limits: {reasoning_steps: {used, limit}, tool_calls: {used, limit}}.
     """
     trace = store.one('obs_traces', {'trace_id': trace_id}, projection={'_id': 0})
     if not trace:
@@ -308,7 +319,7 @@ def trace_detail(store, trace_id: str) -> dict | None:
         'trace': trace_out,
         'conversation': [{'role': role, 'text': trace.get(key)} for role, key in (('user', 'user_message'), ('assistant', 'assistant_message')) if trace.get(key) is not None],
         'spans': spans, 'events': [{**event, 'at': iso(event['at'])} for event in events],
-        'tools_shown': {'names': trace.get('tools_visible', []), 'reason': trace.get('tools_visible_reason')},
+        'tools_shown': {'names': trace.get('tools_visible', []), 'reason': trace.get('tools_visible_reason'), 'hidden': sorted(set(get_settings().conversation['tools']) - set(trace.get('tools_visible', [])))},
         'limits': {'reasoning_steps': {'used': trace.get('reasoning_steps', 0), 'limit': agent['max_steps']}, 'tool_calls': {'used': trace.get('tool_calls', 0), 'limit': agent['max_tool_calls']}},
     }
 
@@ -320,7 +331,7 @@ def session_row(row: dict) -> dict:
             'duration_s': round(((at(ended) if ended else at(row.get('last_activity_at') or row['started_at'])) - at(row['started_at'])).total_seconds(), 1),
             'turn_count': row.get('turn_count', 0), 'auth_state': history[-1]['state'] if history else 'ANONYMOUS', 'tokens_in': row.get('tokens_in', 0), 'tokens_out': row.get('tokens_out', 0),
             'cost_usd_est': row.get('cost_usd_est', 0), 'shadow_cost_usd': row.get('shadow_cost_usd', 0), 'error_count': row.get('error_count', 0),
-            'escalated': row.get('escalated', False), 'files_uploaded': row.get('files_uploaded', 0)}
+            'escalated': row.get('escalated', False), 'files_uploaded': row.get('files_uploaded', 0), 'seeded': bool(row.get('seeded'))}
 
 
 def sessions(store, f: Filters) -> dict:
@@ -369,7 +380,7 @@ def session_detail(store, session_id: str) -> dict | None:
 def llm(store, f: Filters) -> dict:
     """{meta, models, fallback_matrix, fallback_chains, context, quota_headroom, tokens}
 
-    models: per model {model, calls, errors, error_rate, tokens_in, tokens_out, latency_ms {p50,p95,p99,count}, ttft_ms (null: calls are not streamed),
+    models: per model {model, calls, errors, error_rate, tokens_in, tokens_out, latency_ms {p50,p95,p99,count} (no first-token latency: calls are not streamed),
     finish_reasons {reason: n}, errors_by_type {type: n}, cost_usd_est, shadow_cost_usd, estimated_calls, reported_calls}.
     fallback_matrix: [{from, to, count}]. fallback_chains: [{trace_id, tried: [{model, status, error}], answered_by}] for traces with more than one model tried.
     context: [{model, avg_used, window, avg_pct}]. quota_headroom: today's budgets plus the lowest quota_remaining seen per kind.
@@ -394,7 +405,7 @@ def llm(store, f: Filters) -> dict:
         estimated = [r for r in rows if attrs(r).get('estimated')]
         models.append({'model': model, 'calls': len(rows), 'errors': len(errors), 'error_rate': rate(len(errors), len(rows)),
                        'tokens_in': sum(attrs(r).get('tokens_in', 0) for r in rows), 'tokens_out': sum(attrs(r).get('tokens_out', 0) for r in rows),
-                       'latency_ms': pcts([r['duration_ms'] for r in rows]), 'ttft_ms': None, 'finish_reasons': reasons, 'errors_by_type': by_type,
+                       'latency_ms': pcts([r['duration_ms'] for r in rows]), 'finish_reasons': reasons, 'errors_by_type': by_type,
                        'cost_usd_est': round(sum(attrs(r).get('cost_usd', 0) for r in rows), 6), 'shadow_cost_usd': round(sum(attrs(r).get('shadow_cost_usd', 0) for r in rows), 6),
                        'estimated_calls': len(estimated), 'reported_calls': len(rows) - len(estimated)})
         used = [attrs(r) for r in rows if attrs(r).get('context_window')]
@@ -414,13 +425,13 @@ def llm(store, f: Filters) -> dict:
     for trace_id, rows in by_trace.items():
         tried = [{'model': obs.bare_model(str(attrs(r).get('model'))), 'status': r['status'], 'error': (r.get('error') or {}).get('type')} for r in sorted(rows, key=lambda r: r['started_at'])]
         if len({entry['model'] for entry in tried}) > 1:
-            chains.append({'trace_id': trace_id, 'tried': tried, 'answered_by': next((e['model'] for e in reversed(tried) if e['status'] == 'ok'), None)})
+            chains.append({'trace_id': trace_id, 'seeded': bool(rows[0].get('seeded')), 'tried': tried, 'answered_by': next((e['model'] for e in reversed(tried) if e['status'] == 'ok'), None)})
     lowest: dict[str, int] = {}
     for span in spans:
         left, kind = attrs(span).get('quota_remaining'), attrs(span).get('quota_kind') or ('llm' if span['type'] == 'llm' else 'vlm')
         if left is not None:
             lowest[kind] = min(lowest.get(kind, left), left)
-    headroom = [{**row, 'lowest_remaining_seen': lowest.get(row['kind'])} for row in quota_rows(store)]
+    headroom = [{**row, 'lowest_remaining_seen': lowest.get(row['kind']), 'warn_pct': q.cfg.quota_warn_pct} for row in quota_rows(store)]
     est = [attrs(r) for r in spans if attrs(r).get('estimated')]
     rep = [attrs(r) for r in spans if not attrs(r).get('estimated') and 'tokens_in' in attrs(r)]
     return {'meta': q.meta(), 'models': models, 'fallback_matrix': [{'from': a, 'to': b, 'count': n} for (a, b), n in sorted(matrix.items(), key=lambda item: -item[1])],
@@ -469,7 +480,7 @@ def tools(store, f: Filters) -> dict:
 # ---------------------------------------------------------------- RAG
 
 def rag(store, f: Filters) -> dict:
-    """{meta, retrieval, score_distribution, top_docs, never_retrieved, weak_queries, citations, lookup_rate}
+    """{meta, retrieval, score_distribution, top_docs, never_retrieved, weak_queries, recent_searches, citations, lookup_rate}
 
     retrieval: {searches, weak_rate, empty_rate, latency_ms {embed, vector, keyword, fuse, total: {p50,p95,p99,count}}}.
     score_distribution: [{lo, hi, count}] of each search's best_score in 0.1 bins. top_docs: [{doc_id, title, retrieved, used}].
@@ -509,7 +520,8 @@ def rag(store, f: Filters) -> dict:
         'score_distribution': [{'lo': i / 10, 'hi': (i + 1) / 10, 'count': n} for i, n in enumerate(bins)],
         'top_docs': [{**entry, 'title': title(entry['doc_id'])} for entry in sorted(docs.values(), key=lambda e: -e['retrieved'])[:10]],
         'never_retrieved': [{'doc_id': doc_id, 'title': title(doc_id)} for doc_id in known if doc_id not in docs],
-        'weak_queries': [{'trace_id': r['trace_id'], 'span_id': r['span_id'], 'at': iso(r['started_at']), 'query': attrs(r).get('query_used'), 'best_score': attrs(r).get('best_score'), 'hits': len(attrs(r).get('hits') or [])} for r in weak[:50]],
+        'weak_queries': [{'trace_id': r['trace_id'], 'span_id': r['span_id'], 'at': iso(r['started_at']), 'query': attrs(r).get('query_used'), 'best_score': attrs(r).get('best_score'), 'hits': len(attrs(r).get('hits') or []), 'seeded': bool(r.get('seeded'))} for r in weak[:50]],
+        'recent_searches': [{'trace_id': r['trace_id'], 'span_id': r['span_id'], 'at': iso(r['started_at']), 'query': attrs(r).get('query_used'), 'best_score': attrs(r).get('best_score'), 'hits': len(attrs(r).get('hits') or []), 'no_good_match': bool(attrs(r).get('no_good_match')), 'duration_ms': r['duration_ms'], 'seeded': bool(r.get('seeded'))} for r in searches[:100]],
         'citations': {'used': sum(c['used'] for c in cites), 'valid': sum(c['valid'] for c in cites), 'invalid': sum(c['invalid'] for c in cites), 'traces_with_invalid': sum(c['invalid'] > 0 for c in cites)},
         'lookup_rate': {'exact': outcomes.count('exact'), 'asked_dimension': outcomes.count('asked_dimension'), 'no_match': outcomes.count('no_match'), 'invalid': sum(o not in {'exact', 'asked_dimension', 'no_match'} for o in outcomes)},
     }
@@ -544,7 +556,7 @@ def ingestion(store, f: Filters) -> dict:
             for key in ('chunks', 'pages', 'images', 'sections', 'tables'):
                 if isinstance(attrs(span).get(key), int):
                     counts[key] = max(counts.get(key, 0), attrs(span)[key])
-        jobs.append({'trace_id': row['trace_id'], 'session_id': row.get('session_id'), 'doc_id': (row.get('docs') or [None])[0], 'filename': (row.get('filenames') or [None])[0], 'kind': row['kind'],
+        jobs.append({'trace_id': row['trace_id'], 'session_id': row.get('session_id'), 'doc_id': (row.get('docs') or [None])[0], 'filename': (row.get('filenames') or [None])[0], 'kind': row['kind'], 'seeded': bool(row.get('seeded')),
                      'started_at': iso(row['started_at']), 'duration_ms': row['duration_ms'], 'status': row['status'], 'error_summary': row.get('error_summary'),
                      'stages': [{'stage': attrs(s).get('stage'), 'name': s['name'], 'duration_ms': s['duration_ms'], 'status': s['status']} for s in group], 'counts': counts, 'embed_tokens': tokens.get(row['trace_id'], 0)})
     names: dict[str, list[dict]] = {}
@@ -565,8 +577,8 @@ def ocr(store, f: Filters) -> dict:
     """{meta, ocr, vlm, comparisons}
 
     ocr: {calls, latency_ms, avg_chars, avg_confidence, empty_rate (chars == 0)}. vlm: {calls, errors, latency_ms, tokens_in, tokens_out, usage_share (vlm calls / ocr calls)}.
-    comparisons: [{trace_id, span_id, at, crop_type, agrees_with_ocr (true/false/null), compare_status, model, ocr_chars, vlm_chars, extraction_id, image_hash}]
-    newest first (max 100) with agreement_rate. The image itself is not stored; use extraction_id with scripts/inspect_db.py.
+    comparisons: [{trace_id, span_id, at, crop_type, agrees_with_ocr (true/false/null), compare_status, model, ocr_chars, vlm_chars, extraction_id, image_hash,
+    width, height, ocr_text, vlm_text}] newest first (max 100) with agreement_rate. No image is stored; the texts are null and text_available false when content storage is off.
     """
     q = Query(store, f)
     runs = q.spans(['ocr'])
@@ -583,7 +595,8 @@ def ocr(store, f: Filters) -> dict:
         'vlm': {'calls': len(vlm), 'errors': sum(r['status'] == 'error' for r in vlm), 'latency_ms': pcts([r['duration_ms'] for r in vlm]), 'tokens_in': sum(attrs(r).get('tokens_in', 0) for r in vlm),
                 'tokens_out': sum(attrs(r).get('tokens_out', 0) for r in vlm), 'usage_share': rate(len(vlm), ocr_calls)},
         'agreement_rate': rate(sum(bool(attrs(r)['agrees_with_ocr']) for r in judged), len(judged)),
-        'comparisons': [{'trace_id': r['trace_id'], 'span_id': r['span_id'], 'at': iso(r['started_at']), **{key: attrs(r).get(key) for key in ('crop_type', 'agrees_with_ocr', 'compare_status', 'model', 'ocr_chars', 'vlm_chars', 'extraction_id', 'image_hash')}} for r in pairs[:100]],
+        'comparisons': [{'trace_id': r['trace_id'], 'span_id': r['span_id'], 'at': iso(r['started_at']), **{key: attrs(r).get(key) for key in ('crop_type', 'agrees_with_ocr', 'compare_status', 'model', 'ocr_chars', 'vlm_chars', 'extraction_id', 'image_hash', 'width', 'height', 'ocr_text', 'vlm_text')}, 'seeded': bool(r.get('seeded'))} for r in pairs[:100]],
+        'text_available': q.cfg.store_content,
     }
 
 
@@ -639,56 +652,62 @@ def funnels(store, f: Filters) -> dict:
 
 
 def errors(store, f: Filters) -> dict:
-    """{meta, items: [group], next_cursor}. group: {type, component, count, first_seen, last_seen, example_trace_id, example_message}.
+    """{meta, items: [group], next_cursor}. group: {type, component, count, first_seen, last_seen, example_trace_id, example_message, seeded}.
     Groups are failed spans (error type, area) plus traces that carry an error_summary, most frequent first; the cursor is an offset."""
     q = Query(store, f)
     groups: dict[tuple, dict] = {}
 
-    def add(kind, component, stamp, trace_id, message):
-        g = groups.setdefault((kind, component), {'type': kind, 'component': component, 'count': 0, 'first_seen': stamp, 'last_seen': stamp, 'example_trace_id': trace_id, 'example_message': message})
+    def add(kind, component, stamp, trace_id, message, seeded=False):
+        g = groups.setdefault((kind, component), {'type': kind, 'component': component, 'count': 0, 'first_seen': stamp, 'last_seen': stamp, 'example_trace_id': trace_id, 'example_message': message, 'seeded': bool(seeded)})
         g['count'] += 1
         g['first_seen'], g['last_seen'] = min(g['first_seen'], stamp), max(g['last_seen'], stamp)
 
     for span in q.spans(['llm', 'vlm', 'llm_attempt', 'tool', 'retrieval', 'embed', 'ocr', 'ingest_stage', 'auth', 'flow', 'db', 'verify', 'agent', 'turn'], extra={'status': 'error'}):
         error = span.get('error') or {}
-        add(error.get('type') or attrs(span).get('error') or 'error', span['area'], at(span['started_at']), span['trace_id'], error.get('message'))
-    for row in q.traces(extra={'error_summary': {'$ne': None}}, projection={'_id': 0, 'trace_id': 1, 'started_at': 1, 'error_summary': 1}):
-        add('trace_error', 'trace', at(row['started_at']), row['trace_id'], row['error_summary'])
+        add(error.get('type') or attrs(span).get('error') or 'error', span['area'], at(span['started_at']), span['trace_id'], error.get('message'), span.get('seeded'))
+    for row in q.traces(extra={'error_summary': {'$ne': None}}, projection={'_id': 0, 'trace_id': 1, 'started_at': 1, 'error_summary': 1, 'seeded': 1}):
+        add('trace_error', 'trace', at(row['started_at']), row['trace_id'], row['error_summary'], row.get('seeded'))
     ordered = sorted(groups.values(), key=lambda g: -g['count'])
     page, cursor = offset_page([{**g, 'first_seen': iso(g['first_seen']), 'last_seen': iso(g['last_seen'])} for g in ordered], f)
     return {'meta': q.meta(), 'items': page, 'next_cursor': cursor}
 
 
 def security(store, f: Filters) -> dict:
-    """{meta, checks: [{id, label, count, must_be_zero, ok, trace_ids}]} for the Security page.
+    """{meta, content_available, checked, checks: [{id, label, must_be_zero, available, count, ok, checked {turns, tool_calls}, trace_ids}]}
 
     Checks: account_tool_without_auth (an account tool ran fine in a turn that never became VERIFIED), identity_mismatch (a model-proposed
-    call carried an account_id/user_id/account_number argument), injection_like_text (retrieved text matching injection_patterns; needs content),
-    unmasked_numbers (a stored reply that mask_text would still change), blocked_tool_attempts (informational)."""
+    call carried an account_id/user_id/account_number argument), injection_like_text (retrieved text matching injection_patterns),
+    unmasked_numbers (a stored reply that mask_text would still change), blocked_tool_attempts (informational). `checked` says how many
+    turns and tool calls each check looked at, so "0" can be read against its denominator. The three checks that read stored text
+    report available=false (count and ok null) when observability.store_content is off."""
     from app.log import mask_text
     q = Query(store, f)
     cfg = q.cfg
     turns = {row['trace_id']: row for row in q.traces(kind='turn', projection={'_id': 0, 'trace_id': 1, 'auth_state': 1, 'assistant_message': 1, 'user_message': 1})}
     calls = q.spans(['tool'], projection={'_id': 0, 'output': 0})
-    unauth = [r for r in calls if r['name'] in cfg.account_tools and attrs(r).get('status', 'ok') == 'ok' and r['status'] == 'ok' and (turns.get(r['trace_id']) or {}).get('auth_state') not in {None, 'VERIFIED'}]
+    account_calls = [r for r in calls if r['name'] in cfg.account_tools]
+    unauth = [r for r in account_calls if attrs(r).get('status', 'ok') == 'ok' and r['status'] == 'ok' and (turns.get(r['trace_id']) or {}).get('auth_state') not in {None, 'VERIFIED'}]
     forbidden = {'account_id', 'user_id', 'account_number'}
     mismatch = [r for r in calls if forbidden & set((r.get('input') or {}).keys())]
     patterns = [re.compile(p, re.I) for p in cfg.injection_patterns]
     retrieved = q.spans(['tool'], extra={'name': {'$in': ['search_bank_knowledge', 'search_my_documents']}}, projection={'_id': 0, 'trace_id': 1, 'output': 1, 'started_at': 1})
     injected = [r for r in retrieved if any(p.search(json.dumps(r.get('output') or '', default=str)) for p in patterns)]
-    unmasked = [t for t in turns.values() if t.get('assistant_message') and mask_text(t['assistant_message']) != t['assistant_message']]
+    replies = [t for t in turns.values() if t.get('assistant_message')]
+    unmasked = [t for t in replies if mask_text(t['assistant_message']) != t['assistant_message']]
     blocked = [r for r in calls if attrs(r).get('status') == 'blocked']
 
-    def check(id_, label, rows, must_be_zero=True):
+    def check(id_, label, rows, checked, *, needs_content=False, must_be_zero=True):
+        available = cfg.store_content or not needs_content
         ids = list(dict.fromkeys(r['trace_id'] for r in rows))
-        return {'id': id_, 'label': label, 'count': len(rows), 'must_be_zero': must_be_zero, 'ok': not rows if must_be_zero else True, 'trace_ids': ids[:20]}
+        return {'id': id_, 'label': label, 'must_be_zero': must_be_zero, 'available': available, 'count': len(rows) if available else None,
+                'ok': (not rows if must_be_zero else True) if available else None, 'checked': checked, 'trace_ids': ids[:20] if available else []}
 
-    return {'meta': q.meta(), 'checks': [
-        check('account_tool_without_auth', 'Account tool calls without authentication', unauth),
-        check('identity_mismatch', 'Identity mismatch attempts (model supplied an id)', mismatch),
-        check('injection_like_text', 'Injection-like text in retrieved content', injected, False),
-        check('unmasked_numbers', 'Unmasked numbers in stored replies', unmasked),
-        check('blocked_tool_attempts', 'Blocked tool attempts', blocked, False)]}
+    return {'meta': q.meta(), 'content_available': cfg.store_content, 'checked': {'turns': len(turns), 'tool_calls': len(calls)}, 'checks': [
+        check('account_tool_without_auth', 'Account tool calls without authentication', unauth, {'turns': len(turns), 'tool_calls': len(account_calls)}),
+        check('identity_mismatch', 'Identity mismatch attempts (model supplied an id)', mismatch, {'turns': len(turns), 'tool_calls': len(calls)}, needs_content=True),
+        check('injection_like_text', 'Injection-like text in retrieved content', injected, {'turns': len(turns), 'tool_calls': len(retrieved)}, needs_content=True, must_be_zero=False),
+        check('unmasked_numbers', 'Unmasked numbers in stored replies', unmasked, {'turns': len(replies), 'tool_calls': None}, needs_content=True),
+        check('blocked_tool_attempts', 'Blocked tool attempts', blocked, {'turns': len(turns), 'tool_calls': len(calls)}, must_be_zero=False)]}
 
 
 def flatten(value, prefix='') -> dict:

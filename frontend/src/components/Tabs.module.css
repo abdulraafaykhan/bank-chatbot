@@ -1,0 +1,7 @@
+.tabs { display: flex; flex-direction: column; min-width: 0; }
+.list { display: flex; gap: var(--space-1); overflow-x: auto; border-bottom: 1px solid var(--color-border); }
+.tab { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control-height); padding: 0 var(--space-4); border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--color-text-muted); font-size: var(--text-md); font-weight: var(--weight-medium); white-space: nowrap; }
+.tab:hover { color: var(--color-text); }
+.active { color: var(--color-accent); border-bottom-color: var(--color-accent); }
+.count { padding: 0 var(--space-2); border-radius: var(--radius-full); background: var(--color-surface-sunken); color: var(--color-text-muted); font-size: var(--text-xs); }
+.panel { padding-top: var(--space-4); min-width: 0; }

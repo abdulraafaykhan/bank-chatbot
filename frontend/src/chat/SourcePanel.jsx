@@ -1,7 +1,7 @@
 import ui from '../../../config/ui.json';
 import { Badge } from '../components/Badge.jsx';
 import { Drawer } from '../components/Overlay.jsx';
-import { passage } from './Message.jsx';
+import { passage } from '../text.js';
 import styles from './SourcePanel.module.css';
 
 /** Side panel showing the cited passage, its document name and where it came from. `source` is {n, source} from a citation chip. */

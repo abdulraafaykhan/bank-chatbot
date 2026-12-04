@@ -51,11 +51,12 @@
   --color-border-strong: light-dark(#b9c6ce, #35505f);
   --color-text: light-dark(#0e2230, #e7eff4);
   --color-text-muted: light-dark(#4f6475, #9db2c0);
-  --color-text-faint: light-dark(#66798a, #8aa0af);
+  --color-text-faint: light-dark(#566a7a, #94a9b7);
 
   /* Brand: deep harbour navy plus a teal accent. */
   --color-brand: light-dark(#0b3a5b, #2b6f9d);
   --color-on-brand: #ffffff;
+  --color-brand-text: light-dark(#0b3a5b, #8fc7ea);
   --color-accent: light-dark(#0f766e, #2dd4bf);
   --color-accent-hover: light-dark(#0b5f58, #5eead4);
   --color-on-accent: light-dark(#ffffff, #042f2a);
