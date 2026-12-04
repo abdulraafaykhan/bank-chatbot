@@ -26,6 +26,29 @@ from app.usage import meter, session_context
 from app.log import log, mask_text, mask_payload, traced
 from app.verify import check, canonical_citations
 
+def _count(value) -> int:
+    return estimate_tokens(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str))
+
+
+def prompt_breakdown(messages, tools, history_tokens=0) -> dict:
+    """Estimated input tokens by component; tool results include the assistant's tool-call messages that produced them."""
+    system = sum(_count(item.get('content') or '') for item in messages if item['role'] == 'system')
+    results = sum(_count(item.get('content') or '') + _count(item.get('tool_calls') or '') for item in messages if item['role'] in {'tool', 'assistant'})
+    users = sum(_count(item.get('content') or '') for item in messages if item['role'] == 'user')
+    history = min(history_tokens, users)
+    parts = {'system': system, 'tool_schemas': _count(tools) if tools else 0, 'history': history, 'tool_results': results, 'user_message': users - history}
+    return {**parts, 'total': sum(parts.values()), 'estimated': True}
+
+
+def note_prompt_size(parts: dict, role: str) -> None:
+    """Store the breakdown on the open llm span; the agent path warns when its prompt passes the configured budget."""
+    log.attrs(prompt_tokens=parts)
+    limit = get_settings().agent['prompt_token_budget']
+    if role == 'agent' and parts['total'] > limit:
+        log.trace(limits_hit=['agent.prompt_token_budget'])
+        log.step('LLM', 'prompt over budget', level='WARNING', estimated_tokens=parts['total'], budget=limit, parts=parts, why='system prompt, tool schemas and history should stay within agent.prompt_token_budget')
+
+
 class TurnBudgetExceeded(Exception):
     pass
 
@@ -47,8 +70,8 @@ class TurnBudget:
 
 
 class LoggedTransport(httpx.BaseTransport):
-    def __init__(self, quota, usage, *, cache=False, sample='', schemas=None, validators=None, role='agent', fallback_from=None, budget=None, health=None):
-        self.role, self.fallback_from, self.budget, self.health = role, fallback_from, budget, health
+    def __init__(self, quota, usage, *, cache=False, sample='', schemas=None, validators=None, role='agent', fallback_from=None, budget=None, health=None, history_tokens=lambda: 0):
+        self.role, self.fallback_from, self.budget, self.health, self.history_tokens = role, fallback_from, budget, health, history_tokens
         self.inner = httpx.HTTPTransport()
         self.quota, self.usage = quota, usage
         self.cache, self.sample = cache, sample
@@ -123,6 +146,7 @@ class LoggedTransport(httpx.BaseTransport):
         body, payload = self.prepare(request)
         log.annotate(model=body['model'])
         log.attrs(provider='groq', role=self.role, **({'fallback_from': self.fallback_from} if self.fallback_from else {}))
+        note_prompt_size(prompt_breakdown(body['messages'], body.get('tools', []), self.history_tokens()), self.role)
         key = digest(payload + self.sample.encode() + str(cfg.conversation['agent']['cache_version']).encode())
         path = ROOT / 'data/test_cache' / f'agent_{digest(session_context.get() or "bank")}_{key}.json'
         if self.cache and path.exists():
@@ -179,7 +203,7 @@ def system_prompt(session, registry):
             step = registry.flows.next_step(session)
             flow_block = blocks['flow_block']['open'].format(flow_title=definition['title'], filled=registry.flows.hide_pin(session, mask_text(json.dumps(active['slots']))), missing=[step['slot']] if step else [], next_question=step['question'] if step else '')
     docs = registry.files()['data']['files']
-    docs_block = blocks['docs_block']['some'].format(files=docs) if docs else blocks['docs_block']['none']
+    docs_block = blocks['docs_block']['some'].format(files=', '.join(str(row['filename']) for row in docs)) if docs else blocks['docs_block']['none']
     prompt = cfg.prompts['agent_system']
     for key, value in {'bank_name': cfg.bank['name'], 'today': date.today().isoformat(), 'auth_block': auth_block, 'flow_block': flow_block, 'docs_block': docs_block}.items():
         prompt = prompt.replace('{{' + key + '}}', str(value))
@@ -205,7 +229,7 @@ class Runner:
         for _ in range(max(0, get_settings().agent['max_steps'] - registry.steps)):
             tokens = estimate_tokens(json.dumps(messages, default=str))
             self.budget.check(tokens)
-            self._admit(registry, model, tokens + get_settings().conversation['agent']['max_output_tokens'])
+            self._admit(registry, model, tokens + get_settings().llm.max_output_tokens['agent'])
             with log.span('LLM', 'scripted request', model='scripted'):
                 result = self.llm.chat(messages)
             # Only a response that came back counts as a reasoning step; a raised failure above never reaches here.
@@ -227,26 +251,32 @@ class Runner:
         return get_settings().conversation['safe']['tool_limit']
 
     @traced('AGENT', 'native agent')
-    def _native(self, model, messages, registry, *, repair=False, fallback_from=None):
+    def _native(self, model, messages, registry, *, repair=False, fallback_from=None, role='agent'):
         cfg = get_settings()
         client = None
+        role = 'repair' if repair else role
+        # Any role but the agent is one plain call with no tools: it skips the CrewAI agent and its extra prompt.
+        plain = role != 'agent'
+        out_cap = cfg.llm.max_output_tokens[role]
         log.annotate(model=model)
         if model.startswith('groq/'):
-            transport = LoggedTransport(self.quota or QuotaGuard(), self.usage, cache=self.cache, sample=self.sample, schemas={tool.name: tool.args_schema.model_json_schema() for tool in registry.list()}, validators={tool.name: tool.args_schema for tool in registry.list()}, role='repair' if repair else 'agent', fallback_from=fallback_from, budget=self.budget, health=self.health)
+            transport = LoggedTransport(self.quota or QuotaGuard(), self.usage, cache=self.cache, sample=self.sample, schemas={} if plain else {tool.name: tool.args_schema.model_json_schema() for tool in registry.list()}, validators={} if plain else {tool.name: tool.args_schema for tool in registry.list()}, role=role, fallback_from=fallback_from, budget=self.budget, health=self.health, history_tokens=lambda: registry.history_tokens)
             client = OpenAI(api_key=cfg.secrets.groq_api_key.get_secret_value(), base_url=cfg.conversation['agent']['endpoint'], timeout=cfg.llm.timeout_seconds, max_retries=0, http_client=httpx.Client(transport=transport, timeout=cfg.llm.timeout_seconds))
-            llm = LLM(model=model.removeprefix('groq/'), custom_openai=True, base_url=cfg.conversation['agent']['endpoint'], api_key=cfg.secrets.groq_api_key.get_secret_value(), timeout=cfg.llm.timeout_seconds, max_retries=0, temperature=cfg.models.temperature, max_tokens=cfg.conversation['agent']['max_output_tokens'])
+            llm = LLM(model=model.removeprefix('groq/'), custom_openai=True, base_url=cfg.conversation['agent']['endpoint'], api_key=cfg.secrets.groq_api_key.get_secret_value(), timeout=cfg.llm.timeout_seconds, max_retries=0, temperature=cfg.models.temperature, max_tokens=out_cap)
             llm.model = model.removeprefix('groq/')
             llm._get_sync_client = lambda: client
             assert llm._get_sync_client() is client
         else:
+            tools_hint = [] if plain else [{'name': tool.name, 'description': tool.description, 'parameters': tool.args_schema.model_json_schema()} for tool in registry.list()]
             # Native Gemini is available without LiteLLM; keys remain inside the SDK.
-            llm = LLM(model=model, api_key=cfg.secrets.gemini_api_key.get_secret_value(), timeout=cfg.llm.timeout_seconds, temperature=cfg.models.temperature)
+            llm = LLM(model=model, api_key=cfg.secrets.gemini_api_key.get_secret_value(), timeout=cfg.llm.timeout_seconds, temperature=cfg.models.temperature, max_tokens=out_cap)
             gemini_call = llm.call
             def guarded_call(*args, **kwargs):
                 with log.span('LLM', 'CrewAI native Gemini request', model=model):
                     # Reserved inside the span so the quota headroom is stored on the call it paid for.
                     (self.quota or QuotaGuard()).reserve('llm')
-                    log.attrs(provider='gemini', role='repair' if repair else 'agent', **({'fallback_from': fallback_from} if fallback_from else {}))
+                    log.attrs(provider='gemini', role=role, **({'fallback_from': fallback_from} if fallback_from else {}))
+                    note_prompt_size(prompt_breakdown(args[0] if args and isinstance(args[0], list) else [], tools_hint, registry.history_tokens), role)
                     before = llm.get_token_usage_summary()
                     result = gemini_call(*args, **kwargs)
                     # The summary is a pydantic model, not a dict, so this call's tokens are its delta.
@@ -256,14 +286,14 @@ class Runner:
                     return result
             llm.call = guarded_call
         try:
-            if repair:
-                with log.span('VERIFY', 'one repair call', model=model, type='repair'):
+            if plain:
+                with log.span('VERIFY' if repair else 'AGENT', 'one repair call' if repair else 'answer call', model=model, type=role):
                     return llm.call(messages)
             original_call = llm.call
             def step_call(*args, **kwargs):
                 tokens = estimate_tokens(json.dumps(args or kwargs, default=str))
                 self.budget.check(tokens)
-                self._admit(registry, model, tokens + cfg.conversation['agent']['max_output_tokens'])
+                self._admit(registry, model, tokens + out_cap)
                 registry.display_start = len(registry.results)
                 result = original_call(*args, **kwargs)
                 # Counted after the response: a call that raised (429, 400, 413, timeout) is an attempt, not a reasoning step.
@@ -295,7 +325,7 @@ class Runner:
         return bool(results) and len(searches) == len(results) and all(result['data'].get('no_good_match') for _, result in searches)
 
     def _decline(self, key):
-        return {'reply': get_settings().messages['answers'][key], 'citations': [], 'usage': self.usage, 'offer_handoff': True}
+        return {'reply': get_settings().messages['answers'][key], 'citations': [], 'usage': self.usage, 'offer_handoff': True, 'reason': key}
 
     def _repair(self, reply, errors, registry):
         """Rewrite the one failing sentence from the passages it cites. None (then a decline) when that is not possible."""
@@ -337,10 +367,10 @@ class Runner:
         cfg = get_settings()
         return [self.model] if self.model else [cfg.models.agent, *cfg.models.agent_fallbacks]
 
-    def _attempt(self, model, messages, registry, *, fallback_from):
+    def _attempt(self, model, messages, registry, *, fallback_from, role='agent'):
         if self.llm is not None:
             return self._fake(messages, registry, model)
-        return self._native(model, messages, registry, fallback_from=fallback_from)
+        return self._native(model, messages, registry, fallback_from=fallback_from, role=role)
 
     @staticmethod
     def _carried(registry, trimmed):
@@ -365,20 +395,23 @@ class Runner:
             used += cost
         # Plain role lines cost fewer tokens than a Python list repr of dicts.
         lines = '\n'.join(f"{item['role']}: {item['content']}" for item in history)
+        registry.history_tokens = estimate_tokens(lines)
         carried = self._carried(registry, trimmed)
         task = cfg.conversation['agent']['task'].format(history=lines, message=message) + ('\n' + carried if carried else '') + note
         return [{'role': 'system', 'content': system_prompt(session, registry)}, {'role': 'user', 'content': mask_text(task)}]
 
-    def _ask(self, session, registry, message):
-        """Walk the model chain. Failed attempts spend `agent.max_attempts_per_turn`, never reasoning steps or tool calls. None when no model answered."""
+    def _ask(self, session, registry, build, *, role='agent'):
+        """Walk the model chain. Failed attempts spend `agent.max_attempts_per_turn`, never reasoning steps or tool calls. None when no model answered.
+
+        `build(note, trimmed)` makes the messages: `note` is the error shown to a model after a malformed tool call, `trimmed` asks for the smaller 413 retry."""
         cfg, limits = get_settings(), get_settings().llm
         previous = None
         for model in self._chain():
             note, trimmed, corrected = '', False, False
             while registry.steps < cfg.agent['max_steps']:
-                messages = self._messages(session, registry, message, note=note, trimmed=trimmed)
+                messages = build(note, trimmed)
                 # Headroom is checked before sending, so a model that would answer 429 is never asked.
-                why = self.health.refusal(model, estimate_tokens(json.dumps(messages, default=str)) + cfg.conversation['agent']['max_output_tokens'])
+                why = self.health.refusal(model, estimate_tokens(json.dumps(messages, default=str)) + limits.max_output_tokens[role])
                 if why:
                     log.step('AGENT', 'model skipped before sending', model=model, why=why)
                     break
@@ -389,7 +422,7 @@ class Runner:
                 registry.refused = None
                 registry.replay = dict(registry.executed)
                 try:
-                    reply = self._attempt(model, messages, registry, fallback_from=previous)
+                    reply = self._attempt(model, messages, registry, fallback_from=previous, role=role)
                 except Exception as exc:
                     # The budget error may arrive wrapped by the framework, so the flag decides.
                     if self.budget.stopped:
@@ -423,6 +456,25 @@ class Runner:
             previous = model
         return None
 
+    def answer(self, session, registry, template, question, items):
+        """ONE model call with no tools: the passages are in the prompt. The same verification follows as for the agent."""
+        cfg = get_settings()
+        token = cfg.conversation['agent']['repair_decline_token']
+        own = all(item.get('label') == 'your file' for item in items)
+
+        def build(note, trimmed):
+            passages = '\n'.join(item['text'] for item in items)
+            if trimmed:
+                passages = passages[:cfg.retrieval['turn_context_tokens'] * cfg.chunking['chars_per_token']]
+            prompt = cfg.prompts[template].replace('{{bank_name}}', cfg.bank['name']).replace('{{decline_token}}', token).replace('{{passages}}', passages)
+            return [{'role': 'system', 'content': mask_text(prompt)}, {'role': 'user', 'content': mask_text(question)}]
+        self.budget = TurnBudget(cfg.agent['turn_input_token_budget'])
+        reply = self._ask(session, registry, build, role='answer')
+        if reply is not None and token in reply:
+            log.step('VERIFY', 'the passages do not answer the question; configured decline', why='the model replied with the decline token')
+            return self._decline('not_found_own' if own else 'not_found')
+        return self._conclude(registry, reply)
+
     @traced('AGENT', 'agent turn')
     def run(self, session, message, registry):
         cfg = get_settings()
@@ -431,7 +483,38 @@ class Runner:
         flow = session.get('active_flow')
         log.trace(tools_visible=visible, tools_visible_reason=f"auth={session['auth']['state']}; flow={flow['flow'] + ':' + flow['status'] if flow else 'none'}; uploads={'yes' if registry.uploads() else 'no'}; flow_words={registry.flow_starts()}")
         self.budget = TurnBudget(cfg.agent['turn_input_token_budget'])
-        reply = self._ask(session, registry, message)
+        reply = self._ask(session, registry, lambda note, trimmed: self._messages(session, registry, message, note=note, trimmed=trimmed))
+        return self._conclude(registry, reply)
+
+    def _show_sources(self, registry, reply, errors):
+        """A reply that failed verification and could not be repaired: show the cited passages (or the customer's own extraction) instead of a bare decline."""
+        from app import upload_view
+        cfg = get_settings()
+        rules = cfg.verify
+        items = [item for _, result in registry.results for item in result.get('data', {}).get('items', []) if 'n' in item]
+        cited = set(re.findall(r'\[(\d+)\]', reply))
+        chosen = ([item for item in items if str(item['n']) in cited] or items)[:rules['show_sources_max']]
+        if not chosen:
+            return None
+        reason = 'number' if errors['numbers'] else 'citation'
+        bank = [item for item in chosen if item.get('label') != 'your file']
+        parts = []
+        for item in bank:
+            body = item.get('body') or item['text']
+            first, _, rest = body.partition('\n')
+            body = (rest if cfg.router['upload']['prefix_marker'] in first and rest else body)[:rules['show_source_chars']]
+            parts.append('\n'.join('> ' + line for line in body.splitlines() if line.strip()) + '\n\n' + cfg.messages['answers']['source_line'].format(title=item.get('doc_title', ''), page=item.get('page', '')))
+        for doc_id in dict.fromkeys(item['doc_id'] for item in chosen if item.get('label') == 'your file'):
+            document = registry.store.one('documents', {'doc_id': doc_id, 'owner_key': registry.session['session_id']})
+            parts.append(upload_view.render(registry.store, document) if document else '')
+        preface = cfg.messages['answers']['show_sources'][f"{reason}_{'bank' if bank else 'own'}"]
+        log.step('VERIFY', 'sources shown instead of a decline', reason=reason, passages=len(chosen), why='the reply could not be verified or repaired')
+        return {'reply': mask_text(preface + '\n\n' + '\n\n'.join(part for part in parts if part)), 'citations': [], 'usage': self.usage, 'offer_handoff': True, 'reason': 'unverified_' + reason,
+                'history_text': cfg.messages['answers']['history_stub']}
+
+    def _conclude(self, registry, reply):
+        """Everything after the model answered: limits, the no-match decline, the number and citation check, repair, the customer-safe guard."""
+        cfg = get_settings()
         if self.budget.stopped:
             log.trace(limits_hit=['agent.turn_input_token_budget'])
             log.step('AGENT', 'turn token budget reached; configured decline', spent=self.budget.spent, limit=self.budget.limit, why='the next step would pass the per-turn input token budget')
@@ -441,7 +524,7 @@ class Runner:
             return self._decline('limit_reached')
         if reply is None:
             log.trace(error_summary='every configured agent model failed')
-            return {'reply': cfg.messages['answers']['retry_later'], 'citations': [], 'usage': self.usage}
+            return {'reply': cfg.messages['answers']['retry_later'], 'citations': [], 'usage': self.usage, 'reason': 'retry_later'}
         # A search that found nothing relevant is declined by code, whatever the model wrote, so nothing is made up.
         if self._nothing_found(registry):
             log.step('VERIFY', 'no good match; configured decline', why='every search was below the relevance thresholds')
@@ -455,7 +538,8 @@ class Runner:
                 reply += '\n' + display
         with log.span('VERIFY', 'number check', module=check.__module__, function=check.__qualname__):
             valid, errors = check(reply, registry.results)
-            log.attrs(number_check=not errors['numbers'], citation_check=not errors['citations'] and not errors['missing_citation'], repaired=not valid)
+            log.attrs(number_check=not errors['numbers'], citation_check=not errors['citations'] and not errors['missing_citation'], repaired=not valid,
+                      failed_numbers=[f'{value}{" " + unit if unit else ""}' for value, unit in errors['numbers']], failed_citations=errors['citations'], missing_citation=errors['missing_citation'])
         used = len(re.findall(r'\[(\d+)\]', reply))
         log.trace(citations={'used': used, 'valid': used - len(errors['citations']), 'invalid': len(errors['citations'])}, number_check={'passed': valid, 'repaired': False})
         log.step('VERIFY', 'number and citation check', passed=valid, errors=errors, why='every number and citation must match tool evidence')
@@ -464,13 +548,17 @@ class Runner:
             fixed = self._repair(reply, errors, registry)
             log.trace(number_check={'passed': fixed is not None, 'repaired': True})
             if fixed is None:
-                return self._decline('unverified_number')
+                return self._show_sources(registry, reply, errors) or self._decline('unverified_number')
             reply = fixed
         reply = canonical_citations(reply)
         guarded = self._guard(reply)
         if guarded != reply:
             log.step('VERIFY', 'internal tool wording removed from the reply', why='configured internal phrases never reach a customer')
         if guarded is None:
+            # A failed tool or a refusal is told in the configured customer wording, never the tool's own.
+            code = next((result['code'] for _, result in reversed(registry.results) if result['code'] in cfg.messages['errors']), None)
+            if code:
+                return {'reply': cfg.messages['errors'][code], 'citations': [], 'usage': self.usage, 'reason': code.lower()}
             return self._decline('not_found')
         reply = guarded
         # Only passages the reply cites are returned: none cited means no Sources line.

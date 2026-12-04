@@ -231,7 +231,8 @@ def test_I3_atomic_submit_failure(store, verified, monkeypatch):
 
 def test_I5_tool_cap(store, verified):
     llm = FakeLLM([{'tool_calls': [{'name': 'get_balance', 'arguments': {}}] * 10}, ''])
-    result = Chat(store, llm=llm).turn('balance', session_id=verified['session_id'])
+    # Balance alone is answered in code; two kinds of account data need the agent loop.
+    result = Chat(store, llm=llm).turn('balance and card details', session_id=verified['session_id'])
     assert len(result['tools_called']) == get_settings().agent['max_tool_calls']
 
 

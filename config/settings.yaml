@@ -47,13 +47,16 @@ session:
   idle_minutes: 15
   lease_seconds: 600
   expires_hours: 24
-  history_turns: 12
+  history_turns: 4              # question and answer pairs kept for the model; older turns are dropped
+  history_reply_chars: 300      # an assistant reply kept in history is cut to this, with tables, passages and [n] marks removed
 
 agent:
   max_steps: 4
   max_tool_calls: 6
   # Provider attempts one turn may spend on retries and fallbacks. Failed attempts never count toward max_steps or max_tool_calls.
   max_attempts_per_turn: 5
+  # Estimated input tokens (system prompt, tool schemas, history, task) one agent request should stay under; going over logs a warning.
+  prompt_token_budget: 1600
   tool_retry: 1
   # Input tokens one turn may spend over every model step and fallback (normal turns use 2-5k). The next step that would pass it stops the turn.
   turn_input_token_budget: 12000
@@ -170,10 +173,26 @@ llm:
   bad_request_cooldown_seconds: 120
   error_text_chars: 300                     # provider error text appended once when a malformed tool call (400) is retried
   # Per-minute headroom checked BEFORE a request is sent. CONFIRM in the Groq console / AI Studio (free-tier numbers change).
+  # Output token cap per call role: agent (tool loop), answer (one toolless composing call), repair (one rewritten sentence).
+  max_output_tokens: {agent: 600, answer: 300, repair: 150}
   model_limits:
     groq/openai/gpt-oss-20b: {rpm: 30, tpm: 8000}
     gemini/gemini-flash-lite-latest: {rpm: 15, tpm: 250000}
     groq/qwen/qwen3.8-27b: {rpm: 30, tpm: 6000}
+
+# Number check (app/verify.py): every number in a reply must exist in the sources, after these normalisations.
+verify:
+  tolerance_abs: 0.005          # |reply - source| allowed, so 8.5 matches 8.50 and a rounded paise matches
+  year_range: [1990, 2100]      # a bare whole number in this range is a year, not a quantity
+  show_sources_max: 2           # passages shown when a reply fails the check and cannot be repaired
+  show_source_chars: 700
+  date_patterns:                # removed before numbers are read: dates are not quantities
+    - '\b\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}\b'
+    - '\b\d{4}-\d{2}-\d{2}\b'
+    - '\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?\s+\d{2,4}\b'
+    - '\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}\b'
+    - '\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{4}\b'
+    - '\b\d{1,2}(?:st|nd|rd|th)\b'
 
 money:
   symbol: "₹"

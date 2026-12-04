@@ -1,12 +1,12 @@
 # Variants injected into {{auth_block}}, {{flow_block}}, {{docs_block}} by code.
 auth_block:
-  awaiting: 'Verification is already awaiting a code. Public bank questions and the customer own documents can be answered now without restarting login. For searches, doc_type is only faq, policy, rate_card or offer; fees_and_charges belongs in product, never doc_type. Omit filters that are uncertain.'
-  anonymous: "The customer is NOT logged in. Account actions need login: call start_authentication. Never guess account data."
+  awaiting: "Verification is awaiting a code. Answer public questions now; do not restart login."
+  anonymous: "The customer is not logged in. Account actions need login: call start_authentication. Never guess account data."
   verified: "The customer is logged in as {first_name}."
 flow_block:
   none: ""
-  open: "Open request: {flow_title}. Filled: {filled}. Missing: {missing}. Next question: {next_question}. If the customer asks something else, answer it first, then repeat the next question."
-  confirming: "Open request: {flow_title}. A summary was shown and is waiting for the customer's confirmation. Answer side questions, then remind them to Confirm, Change or Cancel."
+  open: "Open request: {flow_title}. Filled: {filled}. Missing: {missing}. Next question: {next_question}. Answer any side question first, then repeat the next question."
+  confirming: "Open request: {flow_title}. A summary awaits the customer's confirmation. Answer side questions, then remind them to Confirm, Change or Cancel."
 docs_block:
-  none: "No uploaded files."
-  some: "Uploaded files: {files}. Only questions about these files use search_my_documents; every other question uses search_bank_knowledge."
+  none: ""
+  some: "Uploaded files: {files}. Only questions about these files use search_my_documents."

@@ -81,6 +81,7 @@ class LLMOptions(BaseModel):
     bad_request_cooldown_seconds: float = Field(gt=0)
     error_text_chars: int = Field(gt=0)
     model_limits: dict[str, ModelLimit]
+    max_output_tokens: dict[str, int]
 
 
 class Price(BaseModel):
@@ -142,6 +143,8 @@ class Settings(BaseModel):
     money: dict[str, Any]
     seed: dict[str, Any]
     knowledge: dict[str, Any]
+    router: dict[str, Any]
+    verify: dict[str, Any]
     conversation: dict[str, Any]
     ui: dict[str, Any]
     flows: dict[str, Any]
@@ -193,6 +196,7 @@ def load_settings(root: Path = ROOT, secrets: Secrets | None = None) -> Settings
             unsupported=_yaml(root / "config/unsupported.yaml"),
             contact=_yaml(root / "config/contact.yaml"),
             knowledge=_yaml(root / "config/knowledge.yaml"),
+            router=_yaml(root / "config/router.yaml"),
             conversation=_yaml(root / "config/conversation.yaml"),
             ui=json.loads((root / "config/ui.json").read_text(encoding="utf-8")),
             flows={path.stem: _yaml(path) for path in sorted((root / "config/flows").glob("*.yaml"))},

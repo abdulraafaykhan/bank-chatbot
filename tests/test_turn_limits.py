@@ -82,7 +82,7 @@ def test_turn_token_budget_stops_the_next_step_with_the_decline_and_button(store
 
 def test_repair_sends_only_the_failed_sentence_and_its_passages(store):
     llm = FakeLLM([call('search_bank_knowledge', query='cheque book leaves'), 'Cheque books come in 99 leaves [1].', 'Cheque books come in 60 leaves [1].'])
-    result = Chat(store, llm=llm, embeddings=FakeEmbeddings()).turn('how many leaves can a cheque book have')
+    result = Chat(store, llm=llm, embeddings=FakeEmbeddings()).turn('how long are cheque books valid')
     assert result['reply'] == 'Cheque books come in 60 leaves [1].'
     prompt = json.dumps(llm.calls[-1]['messages'])
     assert 'Cheque books come in 99 leaves' in prompt and 'available with 20, 40 or 60 leaves' in prompt
@@ -93,8 +93,10 @@ def test_repair_sends_only_the_failed_sentence_and_its_passages(store):
 
 def test_unrepairable_answer_declines_without_a_second_call_and_lists_no_sources(store):
     llm = FakeLLM([call('search_bank_knowledge', query='cheque book leaves'), 'Cheque books come in 99 leaves.'])
-    result = Chat(store, llm=llm, embeddings=FakeEmbeddings()).turn('how many leaves can a cheque book have')
-    assert result['reply'] == get_settings().messages['answers']['unverified_number'] and result['citations'] == [] and result['actions']
+    result = Chat(store, llm=llm, embeddings=FakeEmbeddings()).turn('how long are cheque books valid')
+    # Not a bare decline any more: the passages are shown under the reason-specific preface, and no Sources line is listed.
+    assert result['reply'].startswith(get_settings().messages['answers']['show_sources']['number_bank'])
+    assert 'available with 20, 40 or 60 leaves' in result['reply'] and result['citations'] == [] and result['actions']
     assert len(llm.calls) == 2
 
 

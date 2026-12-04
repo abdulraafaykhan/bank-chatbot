@@ -34,16 +34,48 @@ tools:
   search_seen: "Those passages were already provided; use them."
 guard:
   # Wording that belongs to tool results and codes. It must never reach a customer, whoever wrote it.
-  internal_phrases: ["No processed documents", "No matching information was found", "Invalid argument:", "NO_DOCUMENTS", "NOT_VERIFIED", "INVALID_ARGUMENT", "RATE_LIMITED", "NEEDS_MORE_INFO", "UPSTREAM_ERROR", "no_good_match", "[SOURCE"]
+  internal_phrases: ["No processed documents", "No matching information was found", "Invalid argument:", "NO_DOCUMENTS", "NOT_VERIFIED", "INVALID_ARGUMENT", "RATE_LIMITED", "NEEDS_MORE_INFO", "UPSTREAM_ERROR", "no_good_match", "[SOURCE", "search limit", "passages you already have", "repeats an earlier", "already provided", "tool call", "tool result", "function call", "tool_use_failed", "Error code", "RateLimitError", "Traceback", "search_bank_knowledge", "search_my_documents", "lookup_rate", "emi_calculator", "get_balance", "get_statement", "get_card_info", "escalate_to_human"]
+errors:
+  # What a customer sees when a tool refuses or fails (never the tool's own wording or the error class).
+  INVALID_ARGUMENT: "I couldn't complete that. Could you rephrase it or give me the missing detail?"
+  RATE_LIMITED: "Please narrow your request so I can complete it."
+  UPSTREAM_ERROR: "I'm having trouble right now. Please try again in a moment."
 answers:
   not_found: "I don't have that information in the bank's documents. Would you like me to connect you with our team?"
   not_found_own: "I couldn't find that in your uploaded file. Could you rephrase it or name the section you mean? Would you like me to connect you with our team?"
   unverified_number: "I couldn't confirm that figure against our documents, so I won't guess. Would you like me to connect you with our team?"
+  # One preface per reason and source, shown above the source text when a reply fails verification (the customer's own file is never "our documents").
+  show_sources:
+    number_bank: "I couldn't verify my summary against the source, so here is what the bank's documents say:"
+    number_own: "I couldn't verify my summary against your file, so here is what it contains:"
+    citation_bank: "I couldn't tie my summary to its source, so here is what the bank's documents say:"
+    citation_own: "I couldn't tie my summary to your file, so here is what it contains:"
+  source_line: "Source: {title}, page {page}"
+  history_stub: "[Showed passages from the bank's documents.]"
+  history_table: "[A table was shown to the customer.]"
   out_of_scope: "I can help with Harbourline Bank accounts, cards, cheque books, rates and policies."
   limit_reached: "I couldn't work that out within my limits. Would you like me to connect you with our team?"
   retry_later: "I'm having trouble right now. Please try again in a moment."
   handoff: "I've passed this to our team. Your reference is {ref_no}."
   handoff_contact: "I've passed this to our team. Your reference is {ref_no}. You can also call customer service on {phone} or email {email}."
+help:
+  # Static app answers (router step app_help). {max_mb}, {max_files}, {max_files_session} and {extensions} come from settings.yaml.
+  how_to_upload: "Use the attach button beside the message box to add a file (up to {max_files} per message), then ask your question. I can read {extensions}."
+  file_types: "I can read these file types: {extensions}."
+  size_limits: "Each file can be up to {max_mb} MB. You can attach up to {max_files} files per message and {max_files_session} per chat."
+  facts: "{title}: {line}"
+  capabilities: "I can answer questions about Harbourline Bank products, rates, fees and policies, and read files you attach. After a quick verification I can share your balance, statement and card details, and take cheque book and debit card requests."
+file_view:
+  # Reading back a customer's own file (router step upload). {names} is a list of file names.
+  which: "Which file do you mean: {names}? Tell me its name, or say \"latest\"."
+  processing: "I'm still reading your file. Please try again in a moment."
+  empty: "I couldn't read any text in that file. Could you send a clearer copy?"
+  header: "Here is what I read in {name}:"
+  unverified: "* Read by the image model only and not confirmed. Please check it before relying on it."
+  unreadable: "\"(unreadable)\" means that value could not be read."
+  review: "Some values in this file could not be confirmed."
+  truncated: "Only the first part is shown here."
+  history_stub: "[Showed the contents of {name}.]"
 upload:
   vision_unavailable: "Image analysis is unavailable. This is local OCR text only and may be inaccurate."
   too_large: "That file is larger than {max_mb} MB."

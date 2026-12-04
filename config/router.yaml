@@ -1,0 +1,48 @@
+# Code-only routing. app/chat.py runs these steps in this order and the first one that answers wins; no model decides the route.
+# A step that returns nothing passes the message to the next one. A message nothing else claims goes to the knowledge path.
+# Steps: greeting (smalltalk), command (logout), guard (forbidden wording, attachment limits), flow (login code and open request),
+# account_status (balance and card details by keyword, or the login prompt for a guest), unsupported, app_help, upload,
+# facts (service options from config/flows), agent (rates, EMI, statements, service requests, escalation), knowledge.
+order: [greeting, command, guard, flow, account_status, unsupported, app_help, upload, facts, agent, knowledge]
+# rag_first: retrieve in code, then ONE model call with no tools. agent: the older tool loop for every unmatched message.
+knowledge_path: rag_first
+# After these steps an open request still ends the reply with its next question.
+flow_suffix_steps: [account_status, app_help, upload, facts, agent, knowledge]
+
+# A tool run in code (login checked at execution time) when the customer asks only for this.
+account_status:
+  - {id: balance, keywords: [balance], tool: get_balance}
+  - {id: card_status, keywords: [card status, card details, card info, card active, card limit], tool: get_card_info}
+
+# Static answers about the app itself (wording in messages.yaml under help:). First pattern that matches wins.
+app_help:
+  - {id: file_types, patterns: ['\bfile\s+(types?|formats?)\b', '\bsupported\s+(files?|formats?)\b', '\b(which|what)\b.*\b(files?|formats?)\b.*\b(upload|attach|accept|support|read|send)']}
+  - {id: size_limits, patterns: ['\b(max|maximum|biggest|largest|size|limit)\b.*\b(file|upload|attachment)', '\bhow (big|large)\b.*\b(file|upload)', '\bhow many (files|documents|attachments)\b']}
+  - {id: how_to_upload, patterns: ['\b(how|where)\b.*\b(upload|attach)', '\bcan i (upload|attach)\b']}
+  - {id: capabilities, patterns: ['\bwhat (can|do) you do\b', '\bhow can you help\b', '\bwhat can i (ask|do)\b', '^help$', '\bwhat are you\b']}
+
+# A message that points at the customer's own upload. Without an upload in the session these never match.
+upload:
+  pointers: ['\b(this|that|attached|uploaded|my)\s+(file|document|doc|pdf|image|picture|photo|screenshot|attachment|slip|receipt)\b', '\b(attached|uploaded|attachment)\b', '\b(screenshot|image|picture|photo)\b', '\bthis (says|shows|means|one)\b']
+  # Asking to see the contents (rendered in code, no model) rather than a question about them.
+  show_words: [show, extract, list, tabulate, tabular, table, display, read out, give me, info, details, contents, transcribe, "what is in", "whats in", "what's in"]
+  latest_words: [latest, last, recent, newest, previous]
+  ordinal_words: {first: 0, second: 1, third: 2, fourth: 3, fifth: 4}
+  whole_file_tokens: 1500       # a file this small is sent whole; a larger one is cut to the best sections
+  render_max_chars: 6000
+  label_strip_prefixes: ["Fields / "]
+  prefix_marker: " > "          # sections start with a "title > path > Page n" line that is not content
+
+# Questions about service options, answered from config/flows (same text as the generated facts document).
+facts:
+  slot_words:
+    pages: [pages, page, leaves, leaf]
+    card_type: [type, types]
+    address: [address]
+
+# Messages that need tools or exact data: rates, EMI, escalation, file management. Personal requests also go here once login is done.
+agent:
+  keywords: [rate, rates, interest, emi, installment, instalment, calculate, calculator, tenure, "my files", "my documents", "delete my", "remove my"]
+  # With a service name (cheque book, debit card) these words turn a question into a request, which needs the agent's set_slots tools.
+  request_words: [want, need, request, apply, order, issue, "i would like", "i'd like", "give me", "get me"]
+  escalation: [lost, stolen, fraud, scam, hacked, unauthorised, unauthorized, complaint, representative, human, "talk to", "speak to"]

@@ -270,7 +270,8 @@ class Pipeline:
                             for value in values:
                                 self.store.put(name, {key: value[key]}, value)
                         tables_count += len(tables)
-                    stage.update(sections=len(sections), chunks=len(chunks), tables=tables_count)
+                    # The reasons a file is Partial were only on the document row, which is deleted with the session; keep them on the trace.
+                    stage.update(sections=len(sections), chunks=len(chunks), tables=tables_count, partial_reasons=incomplete, unreadable_pages=sorted(unreadable_pages))
                 document["counts"].update(chunks=len(chunks), tables=tables_count)
                 document["embedding_state"] = "pending"
                 document["warnings"] = [*incomplete, *notes]

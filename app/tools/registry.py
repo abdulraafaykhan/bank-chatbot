@@ -174,6 +174,8 @@ class BoundTool(BaseTool):
             for item in result.get('data', {}).get('items', []):
                 registry.source_count += 1
                 item['n'] = registry.source_count
+                # The bare passage stays in code so a failed check can show it to the customer; only the wrapped text goes to a model.
+                item['body'] = item['text']
                 item['text'] = get_settings().conversation['agent']['source_wrapper'].format(**item)
         event_id = uuid4().hex
         registry.store.put('audit_log', {'event_id': event_id}, {'event_id': event_id, 'session_id': registry.session['session_id'], 'tool': self.name, 'args': mask_text(json.dumps(arguments or {}, default=str)), 'code': result['code'], 'created_at': utcnow(), 'expires_at': utcnow() + timedelta(days=get_settings().retention['audit_log_days'])})
@@ -215,7 +217,7 @@ class Registry:
         self.flows, self.sessions = Flows(store), Sessions(store)
         self.calls, self.results = 0, []
         # Per-turn counters of successful model responses and provider attempts, and tool results a fallback model can reuse.
-        self.steps, self.attempts, self.refused = 0, 0, None
+        self.steps, self.attempts, self.refused, self.history_tokens = 0, 0, None, 0
         self.executed, self.replay = {}, {}
         self.invalid, self.source_count = {}, 0
         self.display_step, self.display_start = [], 0

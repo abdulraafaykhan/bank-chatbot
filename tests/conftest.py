@@ -12,5 +12,7 @@ def isolated_credentials(monkeypatch, request):
     get_settings.cache_clear()
     # Only tests/test_observability.py turn capture on, with a fake sink, so no test writes to a database.
     get_settings().observability.enabled = False
+    # Older tests script the tool loop for unmatched messages; tests of the retrieval-first path set 'rag_first' themselves.
+    get_settings().router['knowledge_path'] = 'agent'
     yield
     get_settings.cache_clear()

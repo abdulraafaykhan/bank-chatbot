@@ -12,6 +12,21 @@ def _join(values: list[str]) -> str:
     return values[0] if len(values) == 1 else ", ".join(values[:-1]) + text + values[-1]
 
 
+def slot_line(step: dict) -> str:
+    """The "- slot: ..." line for one flow step; shared with the router so a question gets the same words the facts document holds."""
+    facts = get_settings().knowledge["facts"]
+    if step["type"] == "choice":
+        line = facts["choice"].format(slot=step["slot"].replace("_", " "), options=_join([option["label"] for option in step["options"]]))
+        if aliases := facts["slot_aliases"].get(step["slot"]):
+            line += facts["aliases"].format(aliases=_join(aliases))
+        numbers = [option["value"] for option in step["options"] if isinstance(option["value"], int)]
+        if numbers:
+            line += facts["range"].format(min=min(numbers), max=max(numbers))
+        return line
+    fields = step["new_address_fields"]
+    return facts["address"].format(min=fields["line1"]["min"], max=fields["line1"]["max"], digits=fields["pin"]["digits"])
+
+
 def build_facts() -> str:
     """Markdown from the flow definitions: the options a customer may choose and the address rules. Wording comes from config."""
     cfg = get_settings()
@@ -19,20 +34,7 @@ def build_facts() -> str:
     lines = [f"# {facts['title']}"]
     for flow in cfg.flows.values():
         lines += ["", f"## {flow['title']}"]
-        for step in flow["steps"]:
-            if step["slot"] in facts["skip_slots"]:
-                continue
-            if step["type"] == "choice":
-                line = facts["choice"].format(slot=step["slot"].replace("_", " "), options=_join([option["label"] for option in step["options"]]))
-                if aliases := facts["slot_aliases"].get(step["slot"]):
-                    line += facts["aliases"].format(aliases=_join(aliases))
-                numbers = [option["value"] for option in step["options"] if isinstance(option["value"], int)]
-                if numbers:
-                    line += facts["range"].format(min=min(numbers), max=max(numbers))
-            else:
-                fields = step["new_address_fields"]
-                line = facts["address"].format(min=fields["line1"]["min"], max=fields["line1"]["max"], digits=fields["pin"]["digits"])
-            lines.append(line)
+        lines += [slot_line(step) for step in flow["steps"] if step["slot"] not in facts["skip_slots"]]
     return "\n".join(lines) + "\n"
 
 
