@@ -11,6 +11,7 @@ auth:
   generic_fail: "I couldn't verify those details. Please check them and try again."
   locked: "Too many attempts. Please try again in {minutes} minutes."
   cancelled: "Okay, I've cancelled the verification. I can still help with general bank questions."
+  logged_out: "You're logged out. I can still help with general bank questions, and I'll verify you again for anything personal."
   session_expired: "For your security I've logged you out after a period of inactivity. Please verify again to continue."
 flow:
   confirm_unclear: "Please reply Confirm to submit, Change to edit something, or Cancel."

@@ -3,7 +3,6 @@
 import json
 import os
 import re
-import time
 from datetime import date
 from types import SimpleNamespace
 
@@ -17,24 +16,15 @@ import httpx
 from crewai import Agent, Crew, LLM, Task
 from openai import OpenAI
 
+from app.breaker import ModelBusy, ModelHealth, failure_status, retry_after
 from app.config import ROOT, get_settings
 from app.ingest.models import digest
 from app.llm import QuotaGuard, _agent_fallback_error, record_usage
 from app.obs import estimate_tokens
+from app.tools.registry import BoundTool
 from app.usage import meter, session_context
 from app.log import log, mask_text, mask_payload, traced
 from app.verify import check, canonical_citations
-
-# Groq words its 429 hint as "try again in 360ms" or "try again in 29.1s"; longer forms ("1m2s") are not waited for.
-RETRY_HINT = re.compile(r'try again in (?:(\d+(?:\.\d+)?)ms|(\d+(?:\.\d+)?)s)\b')
-
-
-def retry_hint(response):
-    match = RETRY_HINT.search(response.text)
-    if not match:
-        return None
-    return float(match[1]) / 1000 if match[1] else float(match[2])
-
 
 class TurnBudgetExceeded(Exception):
     pass
@@ -57,10 +47,9 @@ class TurnBudget:
 
 
 class LoggedTransport(httpx.BaseTransport):
-    def __init__(self, quota, usage, *, cache=False, sample='', schemas=None, validators=None, role='agent', fallback_from=None, budget=None):
-        self.role, self.fallback_from, self.budget = role, fallback_from, budget
+    def __init__(self, quota, usage, *, cache=False, sample='', schemas=None, validators=None, role='agent', fallback_from=None, budget=None, health=None):
+        self.role, self.fallback_from, self.budget, self.health = role, fallback_from, budget, health
         self.inner = httpx.HTTPTransport()
-        self.cooldown_until, self.cooldown_body = 0.0, b''
         self.quota, self.usage = quota, usage
         self.cache, self.sample = cache, sample
         self.schemas = schemas or {}
@@ -117,24 +106,16 @@ class LoggedTransport(httpx.BaseTransport):
         return body, payload
 
     def send(self, outbound, model):
-        limits = get_settings().llm
-        for attempt in range(limits.rate_limit_retry_attempts + 1):
-            if time.monotonic() < self.cooldown_until:
-                # CrewAI retries 429s on its own; answering from the known hint spends no request or quota.
-                return httpx.Response(429, content=self.cooldown_body)
-            self.quota.reserve('llm')
-            with log.span('LLM', 'CrewAI native request', model=model, type='llm_attempt', attempt=attempt + 1, **({'retried_for': 'rate_limit'} if attempt else {})):
-                response = self.inner.handle_request(outbound)
-                response.read()
-                log.attrs(http_status=response.status_code)
-            hint = retry_hint(response) if response.status_code == 429 else None
-            if hint is None:
-                return response
-            if hint > limits.rate_limit_max_wait_seconds or attempt == limits.rate_limit_retry_attempts:
-                self.cooldown_until, self.cooldown_body = time.monotonic() + hint, response.content
-                return response
-            log.step('LLM', 'rate limit wait', seconds=hint, why='the provider said capacity returns within the wait budget')
-            time.sleep(hint + limits.rate_limit_wait_margin_seconds)
+        left = self.health.cooling_for(model) if self.health else 0
+        if left:
+            # A framework retry right after a 429 is answered from the known cooldown: no request, no quota, no sleeping.
+            return httpx.Response(429, headers={'retry-after': str(left)}, content=b'model cooling')
+        self.quota.reserve('llm')
+        with log.span('LLM', 'CrewAI native request', model=model, type='llm_attempt'):
+            response = self.inner.handle_request(outbound)
+            response.read()
+            log.attrs(http_status=response.status_code)
+        return response
 
     @traced('LLM', 'provider request')
     def handle_request(self, request):
@@ -185,7 +166,7 @@ def system_prompt(session, registry):
     auth_block = blocks['auth_block']['anonymous']
     if auth['state'] == 'AWAITING_OTP':
         auth_block = blocks['auth_block']['awaiting']
-    if auth['state'] == 'VERIFIED':
+    if registry.verified():
         user = registry.store.one('users', {'user_id': auth['user_id']})
         auth_block = blocks['auth_block']['verified'].format(first_name=user['full_name'].split()[0])
     active = session.get('active_flow')
@@ -209,19 +190,33 @@ class Runner:
     def __init__(self, llm=None, *, model=None, cache=False, sample='', quota=None):
         self.llm, self.model, self.cache, self.sample, self.quota = llm, model, cache, sample, quota
         self.usage, self.budget = [], TurnBudget(0)
+        # One breaker for the whole app: a model that returned 429 for one customer is skipped for the next one too.
+        self.health = ModelHealth()
 
-    def _fake(self, messages, registry):
-        for _ in range(get_settings().agent['max_steps']):
-            self.budget.check(estimate_tokens(json.dumps(messages, default=str)))
+    def _admit(self, registry, model, tokens):
+        """Headroom check and reservation before every request of a turn, not only the first."""
+        why = self.health.refusal(model, tokens)
+        if why:
+            registry.refused = why
+            raise ModelBusy(why)
+        self.health.reserve(model, tokens)
+
+    def _fake(self, messages, registry, model='scripted'):
+        for _ in range(max(0, get_settings().agent['max_steps'] - registry.steps)):
+            tokens = estimate_tokens(json.dumps(messages, default=str))
+            self.budget.check(tokens)
+            self._admit(registry, model, tokens + get_settings().conversation['agent']['max_output_tokens'])
             with log.span('LLM', 'scripted request', model='scripted'):
                 result = self.llm.chat(messages)
-            self.budget.add(estimate_tokens(json.dumps(messages, default=str)))
+            # Only a response that came back counts as a reasoning step; a raised failure above never reaches here.
+            registry.steps += 1
+            self.budget.add(tokens)
             if isinstance(result, str):
                 return result
             outputs = []
             for call in result.get('tool_calls', []):
                 tool = registry.tools.get(call['name'])
-                output = tool.invoke(call.get('arguments', {})) if tool and call['name'] in registry.visible() else {'ok': False, 'code': 'NOT_VERIFIED'}
+                output = tool.invoke(call.get('arguments', {})) if tool else {'ok': False, 'code': 'NOT_VERIFIED'}
                 outputs.append((call['name'], output))
                 messages.append({'role': 'tool', 'content': registry.flows.hide_pin(registry.session, json.dumps(output))})
             display = registry.direct_display(outputs)
@@ -237,7 +232,7 @@ class Runner:
         client = None
         log.annotate(model=model)
         if model.startswith('groq/'):
-            transport = LoggedTransport(self.quota or QuotaGuard(), self.usage, cache=self.cache, sample=self.sample, schemas={tool.name: tool.args_schema.model_json_schema() for tool in registry.list()}, validators={tool.name: tool.args_schema for tool in registry.list()}, role='repair' if repair else 'agent', fallback_from=fallback_from, budget=self.budget)
+            transport = LoggedTransport(self.quota or QuotaGuard(), self.usage, cache=self.cache, sample=self.sample, schemas={tool.name: tool.args_schema.model_json_schema() for tool in registry.list()}, validators={tool.name: tool.args_schema for tool in registry.list()}, role='repair' if repair else 'agent', fallback_from=fallback_from, budget=self.budget, health=self.health)
             client = OpenAI(api_key=cfg.secrets.groq_api_key.get_secret_value(), base_url=cfg.conversation['agent']['endpoint'], timeout=cfg.llm.timeout_seconds, max_retries=0, http_client=httpx.Client(transport=transport, timeout=cfg.llm.timeout_seconds))
             llm = LLM(model=model.removeprefix('groq/'), custom_openai=True, base_url=cfg.conversation['agent']['endpoint'], api_key=cfg.secrets.groq_api_key.get_secret_value(), timeout=cfg.llm.timeout_seconds, max_retries=0, temperature=cfg.models.temperature, max_tokens=cfg.conversation['agent']['max_output_tokens'])
             llm.model = model.removeprefix('groq/')
@@ -266,10 +261,14 @@ class Runner:
                     return llm.call(messages)
             original_call = llm.call
             def step_call(*args, **kwargs):
-                self.budget.check(estimate_tokens(json.dumps(args or kwargs, default=str)))
-                log.trace_inc('reasoning_steps')
+                tokens = estimate_tokens(json.dumps(args or kwargs, default=str))
+                self.budget.check(tokens)
+                self._admit(registry, model, tokens + cfg.conversation['agent']['max_output_tokens'])
                 registry.display_start = len(registry.results)
                 result = original_call(*args, **kwargs)
+                # Counted after the response: a call that raised (429, 400, 413, timeout) is an attempt, not a reasoning step.
+                registry.steps += 1
+                log.trace_inc('reasoning_steps')
                 # Decide from the entire batch so search plus display keeps its write-up.
                 registry.display_step = []
                 if isinstance(result, list):
@@ -279,7 +278,7 @@ class Runner:
                         registry.display_step.append(name)
                 return result
             llm.call = step_call
-            agent = Agent(role=cfg.conversation['agent']['role'], goal=cfg.conversation['agent']['goal'], backstory=messages[0]['content'], llm=llm, tools=registry.list(), allow_delegation=False, verbose=False, max_iter=cfg.agent['max_steps'], max_retry_limit=0)
+            agent = Agent(role=cfg.conversation['agent']['role'], goal=cfg.conversation['agent']['goal'], backstory=messages[0]['content'], llm=llm, tools=registry.list(), allow_delegation=False, verbose=False, max_iter=max(1, cfg.agent['max_steps'] - registry.steps), max_retry_limit=0)
             task = Task(description=messages[-1]['content'], expected_output=cfg.conversation['agent']['expected_output'], agent=agent)
             with log.span('AGENT', 'turn', model=model):
                 return str(Crew(agents=[agent], tasks=[task], verbose=False, memory=False, cache=False, tracing=False).kickoff())
@@ -314,8 +313,11 @@ class Runner:
             text = self.llm.chat([{'role': 'system', 'content': prompt}])
         else:
             # Reuse the guarded native adapter, never an unmetered repair call; only the sentence and its passages are sent.
+            model = next((name for name in self._chain() if not self.health.cooling_for(name)), None)
+            if model is None:
+                return None
             try:
-                text = self._native(self.model or cfg.models.agent, [{'role': 'user', 'content': prompt}], registry, repair=True)
+                text = self._native(model, [{'role': 'user', 'content': prompt}], registry, repair=True)
             except Exception:
                 return None
         if not isinstance(text, str) or not text.strip() or token in text:
@@ -331,15 +333,31 @@ class Runner:
         lines = [' '.join(part for part in re.split(r'(?<=[.!?])\s+', line) if not internal(part)) if internal(line) else line for line in reply.split('\n')]
         return '\n'.join(lines).strip() or None
 
-    @traced('AGENT', 'agent turn')
-    def run(self, session, message, registry):
+    def _chain(self):
         cfg = get_settings()
-        visible = registry.visible()
-        log.step('AGENT', 'turn start', state=session['auth']['state'], tools=visible, why='tool visibility follows authentication and active flow state')
-        flow = session.get('active_flow')
-        log.trace(tools_visible=visible, tools_visible_reason=f"auth={session['auth']['state']}; flow={flow['flow'] + ':' + flow['status'] if flow else 'none'}; uploads={'yes' if registry.uploads() else 'no'}; flow_words={registry.flow_starts()}")
+        return [self.model] if self.model else [cfg.models.agent, *cfg.models.agent_fallbacks]
+
+    def _attempt(self, model, messages, registry, *, fallback_from):
+        if self.llm is not None:
+            return self._fake(messages, registry, model)
+        return self._native(model, messages, registry, fallback_from=fallback_from)
+
+    @staticmethod
+    def _carried(registry, trimmed):
+        """Tool results a failed model already obtained, so the next model answers from them instead of running the tools again."""
+        cfg = get_settings()
+        lines = [f"{name}: {registry.flows.hide_pin(registry.session, json.dumps(BoundTool._model_view(mask_payload(result)), ensure_ascii=False, default=str))}"
+                 for name, result in registry.results if result['code'] == 'OK']
+        if not lines:
+            return ''
+        text = cfg.conversation['agent']['carried_results'].format(results='\n'.join(lines))
+        # A 413 retry keeps only as much result text as the turn's context budget allows.
+        return text[:cfg.retrieval['turn_context_tokens'] * cfg.chunking['chars_per_token']] if trimmed else text
+
+    def _messages(self, session, registry, message, *, note='', trimmed=False):
+        cfg = get_settings()
         history, used = [], 0
-        for item in reversed(session.get('history', [])[-cfg.session['history_turns'] * 2:]):
+        for item in reversed([] if trimmed else session.get('history', [])[-cfg.session['history_turns'] * 2:]):
             cost = len(item['content']) // cfg.chunking['chars_per_token']
             if used + cost > cfg.conversation['agent']['history_token_budget']:
                 break
@@ -347,37 +365,79 @@ class Runner:
             used += cost
         # Plain role lines cost fewer tokens than a Python list repr of dicts.
         lines = '\n'.join(f"{item['role']}: {item['content']}" for item in history)
-        task = cfg.conversation['agent']['task'].format(history=lines, message=message)
-        messages = [{'role': 'system', 'content': system_prompt(session, registry)}, {'role': 'user', 'content': mask_text(task)}]
-        self.budget = TurnBudget(cfg.agent['turn_input_token_budget'])
-        reply = None
-        if self.llm is not None:
-            try:
-                reply = self._fake(messages, registry)
-                log.step('LLM', 'model answered', model='scripted')
-            except TurnBudgetExceeded:
-                pass
-        else:
-            previous = None
-            for model in ([self.model] if self.model else [cfg.models.agent, *cfg.models.agent_fallbacks]):
-                registry.reset_search_state()
-                try:
-                    reply = self._native(model, messages, registry, fallback_from=previous)
-                    log.step('LLM', 'model answered', model=model)
+        carried = self._carried(registry, trimmed)
+        task = cfg.conversation['agent']['task'].format(history=lines, message=message) + ('\n' + carried if carried else '') + note
+        return [{'role': 'system', 'content': system_prompt(session, registry)}, {'role': 'user', 'content': mask_text(task)}]
+
+    def _ask(self, session, registry, message):
+        """Walk the model chain. Failed attempts spend `agent.max_attempts_per_turn`, never reasoning steps or tool calls. None when no model answered."""
+        cfg, limits = get_settings(), get_settings().llm
+        previous = None
+        for model in self._chain():
+            note, trimmed, corrected = '', False, False
+            while registry.steps < cfg.agent['max_steps']:
+                messages = self._messages(session, registry, message, note=note, trimmed=trimmed)
+                # Headroom is checked before sending, so a model that would answer 429 is never asked.
+                why = self.health.refusal(model, estimate_tokens(json.dumps(messages, default=str)) + cfg.conversation['agent']['max_output_tokens'])
+                if why:
+                    log.step('AGENT', 'model skipped before sending', model=model, why=why)
                     break
+                if registry.attempts >= cfg.agent['max_attempts_per_turn']:
+                    log.trace(limits_hit=['agent.max_attempts_per_turn'])
+                    return None
+                registry.attempts += 1
+                registry.refused = None
+                registry.replay = dict(registry.executed)
+                try:
+                    reply = self._attempt(model, messages, registry, fallback_from=previous)
                 except Exception as exc:
                     # The budget error may arrive wrapped by the framework, so the flag decides.
                     if self.budget.stopped:
+                        return None
+                    status = failure_status(exc)
+                    log.step('AGENT', 'provider failed', model=model, error=type(exc).__name__, status=status)
+                    if registry.refused:
                         break
-                    log.step('AGENT', 'provider failed', model=model, error=type(exc).__name__)
-                    if not _agent_fallback_error(exc):
-                        break
-                    log.trace(fallback_used=True)
-                    log.step('AGENT', 'fallback switch', model=model)
-                    previous = model
+                    if status == 413 and not trimmed:
+                        # Too large: one retry on the same model with history dropped and results cut to the context budget.
+                        self.health.failed(model, status)
+                        trimmed = True
+                        continue
+                    if status == 400 and not corrected:
+                        # Malformed tool call: one retry on the same model that shows it its own error.
+                        self.health.failed(model, status)
+                        corrected = True
+                        note = '\n' + cfg.conversation['agent']['tool_error_note'].format(error=mask_text(str(exc))[:limits.error_text_chars])
+                        continue
+                    if status not in {400, 413} and not _agent_fallback_error(exc):
+                        return None
+                    self.health.failed(model, status, retry_after(exc))
+                    break
+                self.health.succeeded(model)
+                log.step('LLM', 'model answered', model=model)
+                return reply
+            if registry.steps >= cfg.agent['max_steps']:
+                return None
+            log.trace(fallback_used=True)
+            log.step('AGENT', 'fallback switch', model=model)
+            previous = model
+        return None
+
+    @traced('AGENT', 'agent turn')
+    def run(self, session, message, registry):
+        cfg = get_settings()
+        visible = registry.visible()
+        log.step('AGENT', 'turn start', state=session['auth']['state'], tools=visible, why='tool visibility follows authentication and active flow state')
+        flow = session.get('active_flow')
+        log.trace(tools_visible=visible, tools_visible_reason=f"auth={session['auth']['state']}; flow={flow['flow'] + ':' + flow['status'] if flow else 'none'}; uploads={'yes' if registry.uploads() else 'no'}; flow_words={registry.flow_starts()}")
+        self.budget = TurnBudget(cfg.agent['turn_input_token_budget'])
+        reply = self._ask(session, registry, message)
         if self.budget.stopped:
             log.trace(limits_hit=['agent.turn_input_token_budget'])
             log.step('AGENT', 'turn token budget reached; configured decline', spent=self.budget.spent, limit=self.budget.limit, why='the next step would pass the per-turn input token budget')
+            return self._decline('limit_reached')
+        if reply is None and registry.steps >= cfg.agent['max_steps']:
+            log.trace(limits_hit=['agent.max_steps'])
             return self._decline('limit_reached')
         if reply is None:
             log.trace(error_summary='every configured agent model failed')

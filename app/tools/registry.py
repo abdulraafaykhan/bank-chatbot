@@ -16,7 +16,7 @@ from app.ingest.models import digest, utcnow
 from app.log import log, mask_text, mask_payload
 from app.money import calculate_emi, format_money, rupees_to_paise
 from app.rag import envelope, lookup_rate, search_knowledge
-from app.session import Sessions
+from app.session import Sessions, is_verified
 from app.uploads import UploadService
 
 Product = Literal[tuple(get_settings().products['products'])]
@@ -127,10 +127,18 @@ class BoundTool(BaseTool):
 
     def _dispatch(self, arguments=None):
         registry = self._registry
+        # Visibility is not authorisation: every account tool re-checks the verified session here, at execution time.
+        if self.name in get_settings().observability.account_tools and not registry.verified():
+            return registry.login_required(self.name)
         if self.name not in registry.visible():
             return envelope('NOT_VERIFIED')
         # Some models send {"": ""} for argument-free tools; a blank key carries no information.
         arguments = {key: value for key, value in (arguments or {}).items() if key or value not in ('', None)}
+        key = self.name + json.dumps(arguments, sort_keys=True, default=str)
+        if key in registry.replay:
+            # A fallback model asking for what the failed model already got receives it again; the tool does not run twice.
+            log.step('TOOL', 'result reused', tool=self.name, why='obtained earlier in this turn')
+            return registry.replay[key]
         if registry.calls >= get_settings().agent['max_tool_calls']:
             log.trace(limits_hit=['agent.max_tool_calls'])
             return envelope('RATE_LIMITED', display=get_settings().conversation['safe']['tool_limit'])
@@ -170,7 +178,10 @@ class BoundTool(BaseTool):
         event_id = uuid4().hex
         registry.store.put('audit_log', {'event_id': event_id}, {'event_id': event_id, 'session_id': registry.session['session_id'], 'tool': self.name, 'args': mask_text(json.dumps(arguments or {}, default=str)), 'code': result['code'], 'created_at': utcnow(), 'expires_at': utcnow() + timedelta(days=get_settings().retention['audit_log_days'])})
         # Address PINs are valid stored delivery data, but never leave the code boundary.
-        return mask_payload(result)
+        masked = mask_payload(result)
+        if result['code'] == 'OK':
+            registry.executed[key] = masked
+        return masked
 
     def to_structured_tool(self):
         self._structured = super().to_structured_tool()
@@ -203,14 +214,14 @@ class Registry:
         self._has_uploads = None
         self.flows, self.sessions = Flows(store), Sessions(store)
         self.calls, self.results = 0, []
+        # Per-turn counters of successful model responses and provider attempts, and tool results a fallback model can reuse.
+        self.steps, self.attempts, self.refused = 0, 0, None
+        self.executed, self.replay = {}, {}
         self.invalid, self.source_count = {}, 0
         self.display_step, self.display_start = [], 0
-        self.reset_search_state()
-        self.tools = self._build()
-
-    def reset_search_state(self):
-        # A fallback model starts a fresh conversation: it may search again and must be sent the passages again.
+        # Search state spans the whole turn: a fallback model is handed the passages already found (and their numbers), not new copies.
         self.searches, self.queries, self.sent, self.context_tokens = 0, [], set(), 0
+        self.tools = self._build()
 
     def count_search(self, query):
         self.searches += 1
@@ -264,10 +275,24 @@ class Registry:
         text = ' '.join([self.message, *previous]).lower()
         return [name + '_set_slots' for name, aliases in get_settings().conversation['flow_words'].items() if any(alias in text for alias in aliases)]
 
+    def verified(self):
+        return is_verified(self.session)
+
+    def login_required(self, tool):
+        """An account tool reached a session that is not verified: refuse in code, hold the request and start login."""
+        if self.session['auth']['state'] == 'VERIFIED':
+            # A login that failed the in-code check (idle expiry) is dropped before asking again.
+            self.sessions.clear(self.session)
+        self.sessions.hold(self.session, self.message)
+        result = envelope('NOT_VERIFIED', display=self.sessions.start(self.session)['display'])
+        self.results.append((tool, result))
+        log.step('TOOL', 'login required', tool=tool, why='account data needs a verified session at execution time')
+        return result
+
     def visible(self):
         mine = ['search_my_documents', 'list_my_documents', 'delete_my_documents'] if self.uploads() else []
         public = ['search_bank_knowledge', *mine, 'lookup_rate', 'emi_calculator', 'start_authentication', 'escalate_to_human']
-        if self.session['auth']['state'] != 'VERIFIED':
+        if not self.verified():
             return public
         active = self.session.get('active_flow')
         if not active:

@@ -8,10 +8,16 @@ bank:
 
 models:
   # CONFIRM model ids in the Groq console / AI Studio before first run (they change).
-  agent: "groq/qwen/qwen3.8-27b"            # native adapter preserves the complete provider model id
+  # Agent chain order comes from obs data (2026-12-03..04, 30-day window, real traffic only). Rate-limit 429s are now handled by the
+  # per-model breaker, so models rank by their own failures (400/413/timeouts), then p50 latency:
+  #   gpt-oss-20b  61 calls, 0 own failures (12x 429), p50 718 ms
+  #   gemini-flash-lite 11 calls, 0 failures, p50 1541 ms (small sample)
+  #   qwen3.8-27b  114 calls, 15 own failures (12x 400, 3x 413) plus 27x 429, p50 503 ms
+  # Re-rank from /observability (LLM page) when the sample grows. The VLM chains below are separate.
+  agent: "groq/openai/gpt-oss-20b"          # native adapter preserves the complete provider model id
   agent_fallbacks:
-    - "groq/openai/gpt-oss-20b"
     - "gemini/gemini-flash-lite-latest"
+    - "groq/qwen/qwen3.8-27b"
   vlm_ingest: "gemini-3.5-flash"             # offline tables: accuracy first
   vlm_ingest_fallbacks:
     - "groq/qwen/qwen3.8-27b"
@@ -46,6 +52,8 @@ session:
 agent:
   max_steps: 4
   max_tool_calls: 6
+  # Provider attempts one turn may spend on retries and fallbacks. Failed attempts never count toward max_steps or max_tool_calls.
+  max_attempts_per_turn: 5
   tool_retry: 1
   # Input tokens one turn may spend over every model step and fallback (normal turns use 2-5k). The next step that would pass it stops the turn.
   turn_input_token_budget: 12000
@@ -155,10 +163,17 @@ llm:
   vision_json_retries: 1
   retry_attempts: 2
   retry_wait_seconds: 1
-  agent_fallback_codes: [tool_use_failed]   # provider 400 codes meaning this model failed; try the next one
-  rate_limit_retry_attempts: 2              # in-request retries when a 429 hint is short enough to wait for
-  rate_limit_max_wait_seconds: 3            # longer "try again in" hints go straight to the next model
-  rate_limit_wait_margin_seconds: 0.25
+  agent_fallback_codes: [tool_use_failed]   # provider 400 codes meaning the model sent a malformed tool call
+  # Circuit breaker per agent model: a 429 (no Retry-After header) or repeated 400/413 marks the model cooling and the turn moves on, never sleeping.
+  cooldown_seconds: 60
+  bad_request_threshold: 2                  # 400/413 answers in a row before the model cools
+  bad_request_cooldown_seconds: 120
+  error_text_chars: 300                     # provider error text appended once when a malformed tool call (400) is retried
+  # Per-minute headroom checked BEFORE a request is sent. CONFIRM in the Groq console / AI Studio (free-tier numbers change).
+  model_limits:
+    groq/openai/gpt-oss-20b: {rpm: 30, tpm: 8000}
+    gemini/gemini-flash-lite-latest: {rpm: 15, tpm: 250000}
+    groq/qwen/qwen3.8-27b: {rpm: 30, tpm: 6000}
 
 money:
   symbol: "₹"

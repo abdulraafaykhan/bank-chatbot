@@ -23,6 +23,15 @@ def verify_otp(code, auth, *, now=None):
     return get_settings().features['otp_demo_mode'] or hmac.compare_digest(hashlib.sha256(code.encode()).hexdigest(), auth['otp_hash'])
 
 
+def is_verified(session) -> bool:
+    """The one in-code answer to "may this session see account data". Checked at execution time, never inferred from tool visibility."""
+    auth = session.get('auth') or {}
+    if auth.get('state') != 'VERIFIED' or not auth.get('user_id') or not auth.get('account_id'):
+        return False
+    # Idle expiry is re-checked here so a stale session object can never reach account data.
+    return utcnow() - session.get('last_active_at', utcnow()) < timedelta(minutes=get_settings().session['idle_minutes'])
+
+
 class Sessions:
     def __init__(self, store=None):
         self.store = store or Store()
@@ -56,11 +65,21 @@ class Sessions:
         return row
 
     def clear(self, session):
+        # Open confirmations die with the login that created them; $set in save() cannot remove dropped keys, so unset them here.
+        self.store.delete('pending_actions', {'session_id': session['session_id'], 'status': 'pending'})
+        self.store.patch('sessions', {'session_id': session['session_id']}, {'$unset': {'last_submission': '', 'postal_pin': ''}})
         session['auth'] = {'state': 'ANONYMOUS', 'failures': 0, 'held': [], 'candidates': {}}
         session['active_flow'] = None
         session['history'] = []
         session.pop('last_submission', None)
         session.pop('postal_pin', None)
+
+    def logout(self, session):
+        """Customer-requested logout, persisted at once so no later read can still see the login."""
+        self.audit(session, 'logout')
+        self.clear(session)
+        self.save(session)
+        return envelope('OK', display=get_settings().messages['auth']['logged_out'])
 
     def hold(self, session, message, attachments=()):
         if not re.search(r'\w', re.sub(r'\[(?:mobile|account|secret)\]', '', message)) and not attachments:

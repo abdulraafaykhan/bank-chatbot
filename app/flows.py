@@ -9,6 +9,7 @@ from app.config import get_settings
 from app.ingest.models import digest, utcnow
 from app.log import log, mask_text, traced
 from app.rag import envelope
+from app.session import is_verified
 
 
 class Flows:
@@ -59,7 +60,7 @@ class Flows:
     def set_slots(self, session, name, **values):
         cfg, active = get_settings(), session.get('active_flow')
         log.attrs(flow=name, **({'event': 'open'} if not active else {}))
-        if session['auth']['state'] != 'VERIFIED':
+        if not is_verified(session):
             return envelope('NOT_VERIFIED', display=cfg.conversation['safe']['not_verified'])
         if active and active['flow'] != name:
             return envelope('FLOW_ACTIVE', display=cfg.messages['flow']['busy'].format(flow=active['flow']))
@@ -114,6 +115,8 @@ class Flows:
     @traced('FLOW', 'flow summary', type='flow', event='summary')
     def summary(self, session):
         active, cfg = session.get('active_flow'), get_settings()
+        if not is_verified(session):
+            return envelope('NOT_VERIFIED', display=cfg.conversation['safe']['not_verified'])
         if not active:
             return envelope('NOT_FOUND')
         if active.get('change_requested'):
@@ -143,7 +146,9 @@ class Flows:
     @traced('FLOW', 'submit request', type='flow', event='submit')
     def submit(self, session):
         active, cfg = session.get('active_flow'), get_settings()
-        if not active or active['status'] != 'AWAITING_CONFIRM' or session['auth']['state'] != 'VERIFIED':
+        if not is_verified(session):
+            return envelope('NOT_VERIFIED', display=cfg.conversation['safe']['not_verified'])
+        if not active or active['status'] != 'AWAITING_CONFIRM':
             return envelope('INVALID_ARGUMENT', display=cfg.conversation['safe']['no_submit'])
         pending = self.store.one('pending_actions', {'token': active['pending_token'], 'session_id': session['session_id'], 'user_id': session['auth']['user_id'], 'account_id': session['auth']['account_id'], 'status': 'pending'})
         if not pending or pending['expires_at'] <= utcnow():

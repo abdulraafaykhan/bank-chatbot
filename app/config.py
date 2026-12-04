@@ -63,6 +63,11 @@ class Logging(BaseModel):
     slow_query_ms: int = Field(gt=0)
 
 
+class ModelLimit(BaseModel):
+    rpm: int = Field(gt=0)
+    tpm: int = Field(gt=0)
+
+
 class LLMOptions(BaseModel):
     timeout_seconds: float = Field(gt=0)
     vlm_ingest_timeout_seconds: float = Field(gt=0)
@@ -71,9 +76,11 @@ class LLMOptions(BaseModel):
     retry_attempts: int = Field(gt=0)
     retry_wait_seconds: float = Field(ge=0)
     agent_fallback_codes: list[str]
-    rate_limit_retry_attempts: int = Field(ge=0)
-    rate_limit_max_wait_seconds: float = Field(ge=0)
-    rate_limit_wait_margin_seconds: float = Field(ge=0)
+    cooldown_seconds: float = Field(gt=0)
+    bad_request_threshold: int = Field(gt=0)
+    bad_request_cooldown_seconds: float = Field(gt=0)
+    error_text_chars: int = Field(gt=0)
+    model_limits: dict[str, ModelLimit]
 
 
 class Price(BaseModel):

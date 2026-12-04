@@ -82,3 +82,13 @@ Python 3.12 via uv, venv at `.venv`. Backend FastAPI. Frontend React (Vite). Dat
 
 ## Config you must know exist
 Free-tier limits and model names change. Treat every number in `config/settings.yaml` as a default to confirm in the Groq console and Google AI Studio. Prices, retention and observability thresholds live in `config/observability.yaml`. Never hardcode them elsewhere.
+
+
+## Reliability and cost rules
+16. Do in code what code can do: routing, retrieval, rendering a customer's own upload, templates, app-help answers. The model composes short answers from supplied text. The agent loop is for actions and calculations only.
+17. Failed model attempts (429, 400, 413, timeouts) never count as reasoning steps or tool calls. A model that returned 429 is skipped until its cooldown ends.
+18. Every decline, handoff, partial or error result carries a reason code from config. A decline without a reason code is a bug.
+19. Every feature has an intent name and appears in Feature health. A new feature is not done until it does.
+20. Token discipline: prompts and tool descriptions stay within the budget in config. Do not add instructions to a prompt without removing about the same amount. History keeps only user and final assistant text. Each call role has a max output token limit in config.
+21. Customer-facing text never contains internal wording (tool names, "no processed documents", error classes). Messages come from messages.yaml.
+22. A turn that touches account data checks the verified session in code at execution time, not only through tool visibility.

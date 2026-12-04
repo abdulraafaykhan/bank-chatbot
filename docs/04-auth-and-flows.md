@@ -14,10 +14,12 @@ Code owns state. The agent only fills slots and answers questions. Fast paths (O
 | AWAITING_OTP | exactly 6 digits | VERIFIED | in demo mode any 6 digits pass; set verified_at; replay held messages |
 | AWAITING_OTP | wrong format / expired | AWAITING_OTP | count attempt (max 3), offer resend (max 3) |
 | AWAITING_OTP | "cancel" | ANONYMOUS | clear held messages and candidates |
+| Any session | "logout" / "log out" / "sign out" (code, no model) | ANONYMOUS | clear auth, open flow and slots, pending actions, held messages, last submission, model history; persisted at once |
 | Any session | session.idle_minutes without user action | SESSION_EXPIRED | delete session, auth, history, pending actions and all owned upload data; heartbeat does not extend activity |
 | VERIFIED | a different account number is given | AWAITING_OTP | full re-login, old data not shown |
 
 Rules:
+- Tool visibility is not authorisation. Every account tool and flow step calls `is_verified(session)` (state, user and account ids, idle time) when it executes; a guest gets the configured login prompt and login starts.
 - One message may contain mobile, account and the question. Extract all three, hold the question, ask only for what is missing.
 - Never reveal which of mobile/account was wrong, or whether an account exists.
 - A 6-digit number is an OTP only when state is AWAITING_OTP. Formats are fixed (10-digit mobile, 12-digit account) so regex can tell them apart.

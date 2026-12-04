@@ -15,6 +15,7 @@ from app.ingest.models import utcnow
 from app.ingest.validation import InvalidFile
 from app.log import log, mask_payload
 from app.prepass import extract
+from app.session import is_verified
 from app.usage import token_scope, response_tokens, meter
 
 
@@ -102,7 +103,7 @@ class API:
         for turn in history:
             turn["attachments"] = [cards.get(card["id"], {**card, "status": card['status'] if card.get('status') == get_settings().ui['deleted'] else get_settings().ui["expired"]}) for card in turn.get("attachments", [])]
         auth = session["auth"]
-        user = self.store.one("users", {"user_id": auth.get("user_id")}) if auth["state"] == "VERIFIED" else None
+        user = self.store.one("users", {"user_id": auth.get("user_id")}) if is_verified(session) else None
         account = self.store.one("accounts", {"account_id": auth.get("account_id")}) if user else None
         limits = get_settings().uploads
         return jsonable_encoder({"tokens": response_tokens(session["session_id"]), "session_id": session["session_id"], "history": history, "attachments": list(cards.values()), "auth_state": auth["state"], "auth_name": user["full_name"].split()[0] if user else "", "auth_account": "****" + account["account_number"][-4:] if account else "", "options": self.chat.options(session), "flow_state": self.flow(session), "upload_limits": {"max_files": limits['max_files_per_message'], "max_mb": limits['max_mb'], "allowed_extensions": limits['allowed_extensions']}})

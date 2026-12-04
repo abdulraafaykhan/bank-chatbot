@@ -10,7 +10,7 @@ from app.ingest.store import Store
 from app.log import log, mask_text, traced
 from app.prepass import extract
 from app.rag import envelope
-from app.session import Sessions
+from app.session import Sessions, is_verified
 from app.tools.registry import Registry
 from app.unsupported import decline
 from app.uploads import UploadService
@@ -102,6 +102,17 @@ class Chat:
             self._history(session, parsed, result)
             return result
         normalized = ' '.join(re.sub(r'[^\w\s]|_', '', message.lower()).split())
+        # Logout is code, never a model reply: a model that merely says "logged out" leaves the session verified.
+        if normalized in cfg.conversation['commands']['logout']:
+            log.path('code_only', reason='logout')
+            with log.span('API', 'code only reply', type='code_only', handler='logout'):
+                fixed = self.sessions.logout(session)
+            return {'reply': fixed['display'], 'citations': [], 'tools_called': []}
+        # A session that no longer passes the in-code check (idle expiry, incomplete login) is a guest from here on.
+        if auth['state'] == 'VERIFIED' and not is_verified(session):
+            log.step('AUTH', 'login rejected at turn start', why='idle expiry or incomplete login')
+            self.sessions.clear(session)
+            auth = session['auth']
         for group, entry in cfg.conversation['smalltalk'].items():
             if normalized in entry['phrases']:
                 log.path('greeting', reason='exact ' + group)
