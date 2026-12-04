@@ -18,12 +18,23 @@ flow:
   busy: "You have a {flow} request open. Please finish or cancel it first."
   cancelled: "Done, I've cancelled that request."
   submitted_error: "I couldn't submit that just now, and nothing was created. Please try again."
+account:
+  # Natural replies for balance and card details, filled by code (money formatted by app/money.py); no model call.
+  balance: "Your account {account} has a balance of {balance} as of {as_of}."
+  balance_not_active: " The account is currently {status}."
+  card: "Your {type} {network} card {number} is {status}, expires {expiry}, with a daily limit of {limit}."
+  networks: {rupay: RuPay, visa: Visa, mastercard: Mastercard}
+tools:
+  # What the model sees when a search finds nothing; written so it can be repeated to a customer.
+  no_documents_bank: "I could not find that in the bank's documents."
+  no_documents_own: "There are no files uploaded in this chat."
 answers:
   not_found: "I don't have that information in the bank's documents. Would you like me to connect you with our team?"
   unverified_number: "I couldn't confirm that figure against our documents, so I won't guess. Would you like me to connect you with our team?"
   out_of_scope: "I can help with Harbourline Bank accounts, cards, cheque books, rates and policies."
   retry_later: "I'm having trouble right now. Please try again in a moment."
   handoff: "I've passed this to our team. Your reference is {ref_no}."
+  handoff_contact: "I've passed this to our team. Your reference is {ref_no}. You can also call customer service on {phone} or email {email}."
 upload:
   vision_unavailable: "Image analysis is unavailable. This is local OCR text only and may be inaccurate."
   too_large: "That file is larger than {max_mb} MB."

@@ -141,12 +141,15 @@ class MemoryStore:
     def aggregate(self, name, pipeline):
         if "$vectorSearch" in pipeline[0]:
             query = pipeline[0]["$vectorSearch"]["filter"]
-            return [{**row, "vector_score": 0.8} for row in self.find(name, query)]
+            # Above retrieval.min_score so the stored rows count as relevant; tests that need other scores override aggregate.
+            return [{**row, "vector_score": 0.9} for row in self.find(name, query)]
         query = dict(pipeline[0]["$match"])
         words = set(re.findall(r"\w+", query.pop("$text")["$search"].lower()))
         rows = self.find(name, query)
-        return sorted(
+        hits = sorted(
             [row for row in rows if words & set(row["text"].lower().split())],
             key=lambda row: len(words & set(row["text"].lower().split())),
             reverse=True,
         )
+        # A stand-in textScore: more matched words, higher score.
+        return [{**row, "keyword_score": 1.5 * len(words & set(row["text"].lower().split()))} for row in hits]

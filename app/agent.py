@@ -260,6 +260,12 @@ class Runner:
             if client:
                 client.close()
 
+    @staticmethod
+    def _nothing_found(registry):
+        searches = [(name, result) for name, result in registry.results if name.startswith('search_')]
+        return (len(searches) == len(registry.results) and any(name == 'search_bank_knowledge' for name, _ in searches)
+                and all(result['data'].get('no_good_match') for _, result in searches))
+
     @traced('AGENT', 'agent turn')
     def run(self, session, message, registry):
         cfg = get_settings()
@@ -299,8 +305,14 @@ class Runner:
         if reply is None:
             log.trace(error_summary='every configured agent model failed')
             return {'reply': cfg.messages['answers']['retry_later'], 'citations': [], 'usage': self.usage}
+        # A search that found nothing relevant is declined by code, whatever the model wrote, so nothing is made up.
+        if self._nothing_found(registry):
+            log.step('VERIFY', 'no good match; configured decline', why='every search was below the relevance thresholds')
+            return {'reply': cfg.messages['answers']['not_found'], 'citations': [], 'usage': self.usage, 'offer_handoff': True}
         reply = canonical_citations(reply)
-        displays = list(dict.fromkeys(result['display'] for _, result in registry.results if result.get('display')))
+        # Only exact-display tools are appended; other tool displays (such as a search message) are for the model only.
+        shown = cfg.conversation['display_tools']
+        displays = list(dict.fromkeys(result['display'] for name, result in registry.results if name in shown and result.get('display')))
         for display in displays:
             if display not in reply:
                 reply += '\n' + display
@@ -326,6 +338,8 @@ class Runner:
             if not repaired:
                 reply = cfg.messages['answers']['unverified_number']
         reply = canonical_citations(reply)
-        citations = [item for _, result in registry.results for item in result.get('data', {}).get('items', [])]
-        log.step('AGENT', 'final response', chars=len(reply), calls=len(registry.results))
+        # Only passages the reply cites are returned, so the Sources count matches the [n] markers shown.
+        cited = set(re.findall(r'\[(\d+)\]', reply))
+        citations = [item for _, result in registry.results for item in result.get('data', {}).get('items', []) if str(item.get('n')) in cited]
+        log.step('AGENT', 'final response', chars=len(reply), calls=len(registry.results), cited=len(citations))
         return {'reply': mask_text(reply), 'citations': citations, 'usage': self.usage}

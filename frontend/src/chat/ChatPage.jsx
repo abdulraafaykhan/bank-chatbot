@@ -50,9 +50,9 @@ export function ChatPage() {
         {body}
         {session && <div className={styles.log} role="log" aria-label={ui.chat}>
           {turns.map((turn, index) => <div className={styles.turn} key={turn.id}>
-            <UserMessage turn={turn} onOpen={open} onRetry={() => { event('retry'); send(turn.message, turn.attachments, turn); }} />
+            <UserMessage turn={turn} onOpen={open} onRetry={() => { event('retry'); send(turn.message, turn.attachments, turn, turn.action); }} />
             {turn.response && <AssistantMessage turn={turn} latest={!turns.slice(index + 1).some(item => item.response)} chosen={turns[index + 1]?.message}
-              onEvent={event} onOption={send} onSource={(item, n) => { event('source_open', { n }); setSource({ item, n }); }} />}
+              onEvent={event} onOption={send} onAction={action => send(action.label, [], null, action.id)} onSource={(item, n) => { event('source_open', { n }); setSource({ item, n }); }} />}
           </div>)}
         </div>}
         {busy && <Typing status={inflight ? statusFor(inflight.message) : ui.thinking} />}

@@ -1,0 +1,33 @@
+# Requests the assistant cannot perform. A code pre-check (app/unsupported.py) answers these without any model call,
+# then offers the "Talk to a representative" button. A topic matches when the message has one keyword AND one synonym.
+reply: "I can't handle {topic} in chat. Our team can help you with that."
+# A question about how something works ("How do I reset my password?") is answered from the bank documents, not declined.
+question_starts: [how, what, where, when, which, why, who]
+# Urgent or fraud wording goes to the agent instead, so its escalation rule applies at once.
+defer_words: [lost, stolen, theft, fraud, scam, unauthorised, unauthorized, hacked, misuse]
+topics:
+  - id: change_limit
+    label: "card limit changes"
+    keywords: [limit, "daily limit", "withdrawal limit", "spending limit", "transaction limit", "atm limit"]
+    synonyms: [increase, raise, enhance, extend, change, update, modify, reduce, lower, decrease, revise]
+  - id: block_card
+    label: "blocking or freezing a card"
+    keywords: [card, "debit card", "atm card"]
+    synonyms: [block, freeze, hotlist, deactivate, disable, suspend, cancel]
+  - id: change_address
+    label: "address changes"
+    keywords: [address]
+    synonyms: [change, update, modify, correct, edit, replace, shift]
+  - id: close_account
+    label: "closing an account"
+    keywords: [account, "bank account", "savings account"]
+    synonyms: [close, closure, terminate, "shut down", delete]
+  - id: change_contact
+    label: "changing contact details"
+    keywords: ["mobile number", "phone number", "contact number", "email", "email id"]
+    synonyms: [change, update, modify, correct, edit, replace]
+  - id: reset_pin
+    label: "PIN or password resets"
+    keywords: [pin, password, mpin]
+    synonyms: [reset, change, forgot, forget, regenerate, recover, unlock]
+    unless: ["pin code", pincode]

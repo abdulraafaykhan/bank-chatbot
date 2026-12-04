@@ -9,4 +9,4 @@ flow_block:
   confirming: "Open request: {flow_title}. A summary was shown and is waiting for the customer's confirmation. Answer side questions, then remind them to Confirm, Change or Cancel."
 docs_block:
   none: "No uploaded files."
-  some: "Uploaded files: {files}. Questions about 'my file' use search_my_documents."
+  some: "Uploaded files: {files}. Only questions about these files use search_my_documents; every other question uses search_bank_knowledge."

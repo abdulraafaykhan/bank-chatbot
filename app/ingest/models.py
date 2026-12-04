@@ -33,7 +33,7 @@ class Element(BaseModel):
 
 class DocumentMeta(BaseModel):
     title: str
-    doc_type: Literal["faq", "policy", "rate_card", "offer", "other"] = "other"
+    doc_type: Literal["faq", "policy", "rate_card", "offer", "facts", "other"] = "other"
     product: str = ""
     version: str = "1"
     effective_date: str = ""

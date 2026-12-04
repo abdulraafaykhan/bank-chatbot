@@ -26,7 +26,7 @@ export function UserMessage({ turn, onOpen, onRetry }) {
 }
 
 /** Assistant reply: Markdown with [n] citation chips, a Sources list, flow option buttons and notices. */
-export function AssistantMessage({ turn, latest, chosen, onEvent, onOption, onSource }) {
+export function AssistantMessage({ turn, latest, chosen, onEvent, onOption, onAction, onSource }) {
   const response = turn.response;
   const citations = response.citations || [];
   const sourceFor = n => citations.find((item, index) => String(item.n || index + 1) === String(n));
@@ -53,9 +53,12 @@ export function AssistantMessage({ turn, latest, chosen, onEvent, onOption, onSo
           </button>
         </li>)}</ol>
       </details>}
-      {!!response.options?.length && <div className={styles.options} role="group" aria-label={ui.options_label}>
-        {response.options.map(option => <button key={option} type="button" className={`${styles.option} ${chosen === option ? styles.chosen : ''}`} disabled={!latest}
+      {!!(response.options?.length || response.actions?.length) && <div className={styles.options} role="group" aria-label={ui.options_label}>
+        {response.options?.map(option => <button key={option} type="button" className={`${styles.option} ${chosen === option ? styles.chosen : ''}`} disabled={!latest}
           aria-pressed={chosen === option} onClick={() => { onEvent('option_click', { option }); onOption(option); }}>{option}</button>)}
+        {/* Actions are handled by the server in code (not sent as chat text), so they carry an id. */}
+        {response.actions?.map(action => <button key={action.id} type="button" className={`${styles.option} ${chosen === action.label ? styles.chosen : ''}`} disabled={!latest}
+          aria-pressed={chosen === action.label} onClick={() => { onEvent('action_click', { action: action.id }); onAction(action); }}>{action.label}</button>)}
       </div>}
       {response.notices?.map((notice, index) => <Notice key={index}>{notice}</Notice>)}
     </div>

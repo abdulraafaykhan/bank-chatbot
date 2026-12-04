@@ -140,6 +140,8 @@ class Settings(BaseModel):
     flows: dict[str, Any]
     messages: dict[str, Any]
     products: dict[str, Any]
+    unsupported: dict[str, Any]
+    contact: dict[str, Any]
     prompts: dict[str, Any]
 
 
@@ -181,6 +183,8 @@ def load_settings(root: Path = ROOT, secrets: Secrets | None = None) -> Settings
             prompts=prompts,
             messages=_yaml(root / "config/messages.yaml"),
             products=_yaml(root / "config/products.yaml"),
+            unsupported=_yaml(root / "config/unsupported.yaml"),
+            contact=_yaml(root / "config/contact.yaml"),
             knowledge=_yaml(root / "config/knowledge.yaml"),
             conversation=_yaml(root / "config/conversation.yaml"),
             ui=json.loads((root / "config/ui.json").read_text(encoding="utf-8")),

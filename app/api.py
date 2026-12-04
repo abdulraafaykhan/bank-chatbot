@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from mimetypes import guess_type
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
@@ -28,6 +29,8 @@ class SessionBody(BaseModel):
 class ChatBody(SessionBody):
     message: str = ""
     attachment_ids: list[str] = Field(default_factory=list)
+    # A button the server offered (such as handoff); code handles it, the message text is only the transcript label.
+    action: Literal['handoff'] | None = None
     request_id: str = Field(default_factory=lambda: uuid4().hex, max_length=get_settings().ui['identifier_chars'])
 
 
@@ -174,12 +177,12 @@ class API:
         if cached:
             return {**cached["response"], 'tokens': response_tokens(session['session_id'])}
         message = body.message or (get_settings().ui["files_only"] if cards else "")
-        result = self.chat.turn_locked(message, session_id=session["session_id"], attachments=body.attachment_ids)
+        result = self.chat.turn_locked(message, session_id=session["session_id"], attachments=body.attachment_ids, action=body.action)
         current = self.store.one("sessions", {"session_id": session["session_id"]})
         if current is None:
             raise APIError('SESSION_EXPIRED', 'session_expired', 410)
         state = self.snapshot(current)
-        response = {"tokens": response_tokens(session["session_id"]), "reply_markdown": result["reply"], "citations": result.get("citations", []), "options": result.get("options", []), "auth_state": state["auth_state"], "auth_name": state["auth_name"], "auth_account": state["auth_account"], "flow_state": state["flow_state"], "attachments": state["attachments"], "notices": [], "tools_called": result.get("tools_called", [])}
+        response = {"tokens": response_tokens(session["session_id"]), "reply_markdown": result["reply"], "citations": result.get("citations", []), "options": result.get("options", []), "actions": result.get("actions", []), "auth_state": state["auth_state"], "auth_name": state["auth_name"], "auth_account": state["auth_account"], "flow_state": state["flow_state"], "attachments": state["attachments"], "notices": [], "tools_called": result.get("tools_called", [])}
         record = {"id": uuid4().hex, "request_id": body.request_id, "message": extract(message).text, "attachments": cards, "response": mask_payload(response), "created_at": utcnow()}
         history = [*current.get("ui_history", []), record][-get_settings().ui["ui_history_turns"]:]
         self.store.patch("sessions", {"session_id": session["session_id"]}, {"$set": {"ui_history": history}})

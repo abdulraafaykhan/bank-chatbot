@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
 from app.config import get_settings
 from app.flows import Flows
+from app.handoff import create_handoff
 from app.ingest.models import utcnow
 from app.log import log, mask_text, mask_payload
 from app.money import calculate_emi, format_money, rupees_to_paise
@@ -264,7 +265,8 @@ class Registry:
     def balance(self):
         account = self.store.one('accounts', {'account_id': self.session['auth']['account_id'], 'user_id': self.session['auth']['user_id']})
         data = {'balance': format_money(account['balance_paise']), 'account': '****' + account['account_number'][-4:], 'status': account['status'], 'as_of': utcnow().date().isoformat()}
-        return envelope('OK', data, get_settings().conversation['safe']['balance'].format(**data))
+        text = get_settings().messages['account']
+        return envelope('OK', data, text['balance'].format(**data) + (text['balance_not_active'].format(**data) if data['status'] != 'active' else ''))
 
     def statement(self, period, from_date=None, to_date=None, direction='all', page=1):
         cfg, today = get_settings(), utcnow().date()
@@ -295,8 +297,9 @@ class Registry:
         row = self.store.one('cards', query)
         if not row:
             return envelope('NOT_FOUND')
-        data = {'type': row['card_type'], 'network': row['network'], 'number': '****' + row['last4'], 'status': row['status'], 'expiry': f"{row['expiry_month']:02d}/{row['expiry_year']}", 'limit': format_money(row['daily_limit_paise'])}
-        return envelope('OK', data, get_settings().conversation['safe']['card'].format(**data))
+        text = get_settings().messages['account']
+        data = {'type': row['card_type'], 'network': text['networks'].get(row['network'], row['network']), 'number': '****' + row['last4'], 'status': row['status'], 'expiry': f"{row['expiry_month']:02d}/{row['expiry_year']}", 'limit': format_money(row['daily_limit_paise'])}
+        return envelope('OK', data, text['card'].format(**data))
 
     def files(self):
         rows = self.store.find('documents', {'owner_key': self.session['session_id']}, limit=get_settings().uploads['max_files_per_session'])
@@ -322,6 +325,4 @@ class Registry:
         return envelope('OK', data, get_settings().conversation['safe']['emi'].format(**data))
 
     def handoff(self, reason=''):
-        ref = uuid4().hex[:get_settings().conversation['agent']['reference_digits']].upper()
-        self.store.put('requests', {'ref_no': ref}, {'ref_no': ref, 'idempotency_key': uuid4().hex, 'type': 'handoff', 'reason': mask_text(reason), 'session_id': self.session['session_id'], 'created_at': utcnow()})
-        return envelope('OK', {'ref_no': ref}, get_settings().messages['answers']['handoff'].format(ref_no=ref))
+        return create_handoff(self.store, self.session['session_id'], reason)

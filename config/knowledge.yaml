@@ -40,6 +40,26 @@ retrieval:
   index_poll_seconds: 3
   tenure_max_months: 480
   rate_keys: [rate_percent, fee_percent, amount_paise]
+  # The keyword index matches words only; a query naming one member of a group also searches for the others.
+  query_synonyms:
+    - [pages, page, leaves, leaf]
+    - [chequebook, cheque book, checkbook, check book]
+    - [fee, fees, charge, charges]
+    - [fd, fixed deposit]
+    - [rd, recurring deposit]
+    - [atm card, debit card]
+    - [emi, instalment, installment]
+facts:
+  # Wording for the facts document generated from config/flows/*.yaml at ingest (app/ingest/facts.py).
+  title: "Service request options"
+  file: "data/generated/facts.md"
+  skip_slots: [delivery]            # delivery times already live in the cheque book and debit card policy document
+  slot_aliases: {pages: [leaves, leaf]}
+  join_last: " or "
+  choice: "- {slot}: allowed options are {options}."
+  aliases: " Also called {aliases}."
+  range: " The smallest is {min} and the largest, the maximum, is {max}. Other values are not available."
+  address: "- address: use the address on file or a different address. A different address needs line 1 ({min} to {max} characters), city, state and a {digits}-digit PIN code."
 worker:
   poll_seconds: 2
   cleanup_seconds: 60
@@ -52,7 +72,6 @@ messages:
   quota_wait: "Upload processing is waiting for the embedding budget; bank questions remain available."
   missing_dimensions: "Please provide: {fields}."
   not_found: "No matching information was found."
-  no_documents: "No processed documents are available."
   upload_limit: "The session upload allowance has been reached."
   inaccessible: "This file is unavailable for this session."
   invalid_argument: "Invalid argument: {field}."

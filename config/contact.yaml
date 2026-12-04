@@ -1,0 +1,6 @@
+# Fictional Harbourline Bank contact details (demo values, not real numbers or addresses).
+phone: "1800-000-0000"
+email: "care@harbourline.example"
+# The code-handled button shown with a decline; clicking it creates the handoff request.
+handoff_button: "Talk to a representative"
+handoff_reason: "Customer asked to talk to a representative"

@@ -151,7 +151,7 @@ export function useChat() {
         cards.push(card);
       }
       if (!valid()) return;
-      const response = await post('/chat', { session_id: job.sessionId, client_id: clientId, message: job.message, attachment_ids: cards.map(card => card.id), request_id: job.turn.id }, { signal: controller.signal });
+      const response = await post('/chat', { session_id: job.sessionId, client_id: clientId, message: job.message, attachment_ids: cards.map(card => card.id), request_id: job.turn.id, ...(job.action ? { action: job.action } : {}) }, { signal: controller.signal });
       if (!valid()) return;
       setTurns(old => old.map(item => item.id === job.turn.id ? { ...item, attachments: cards, response, answered_at: new Date().toISOString(), sending: false, queued: false } : item));
       setSession(old => ({ ...old, ...response })); requests.current.delete(job.turn.id);
@@ -165,16 +165,16 @@ export function useChat() {
       if (active.current === running) { active.current = null; setBusy(false); pump(); }
     }
   }
-  async function send(message = text, cards = pending, retryTurn = null) {
+  async function send(message = text, cards = pending, retryTurn = null, action = null) {
     if (!session || ended || (!message.trim() && !cards.length)) return;
     const id = retryTurn?.id || crypto.randomUUID();
     message = requests.current.get(id) ?? message;
     requests.current.set(id, message);
-    const turn = { id, request_id: id, message: safeText(message), attachments: cards, sending: true, queued: !!active.current, created_at: retryTurn?.created_at || new Date().toISOString() };
+    const turn = { id, request_id: id, message: safeText(message), attachments: cards, action, sending: true, queued: !!active.current, created_at: retryTurn?.created_at || new Date().toISOString() };
     // Insert first, before fetch, so slow providers cannot hide a sent message.
     setTurns(old => retryTurn ? old.map(item => item.id === id ? turn : item) : [...old, turn]);
     setText(''); setPending([]); setError(''); event('send', { attachments: cards.length });
-    queue.current.push({ turn, message, sessionId: session.session_id, version: generation.current }); pump();
+    queue.current.push({ turn, message, action, sessionId: session.session_id, version: generation.current }); pump();
   }
 
   return { session, turns, text, setText, pending, busy, error, setError, blocked, ended, loadFailed, preview, setPreview, limits, event, start, attach, remove, open, send };

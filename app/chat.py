@@ -4,6 +4,7 @@ import re
 from app.agent import Runner
 from app.config import get_settings
 from app.flows import Flows
+from app.handoff import contact_reply
 from app.ingest.models import utcnow
 from app.ingest.store import Store
 from app.log import log, mask_text, traced
@@ -11,6 +12,7 @@ from app.prepass import extract
 from app.rag import envelope
 from app.session import Sessions
 from app.tools.registry import Registry
+from app.unsupported import decline
 from app.uploads import UploadService
 
 
@@ -30,20 +32,20 @@ class Chat:
         outcome['tools_called'] = [name for name, _ in registry.results]
         return outcome
 
-    def turn(self, message, *, session_id=None, attachments=()):
+    def turn(self, message, *, session_id=None, attachments=(), action=None):
         session = self.sessions.load(session_id)
         self.store.patch('sessions', {'session_id': session['session_id']}, {'$set': {'last_active_at': utcnow()}})
         with self.sessions.lock(session['session_id']):
-            return self.turn_locked(message, session_id=session['session_id'], attachments=attachments)
+            return self.turn_locked(message, session_id=session['session_id'], attachments=attachments, action=action)
 
-    def turn_locked(self, message, *, session_id, attachments=()):
+    def turn_locked(self, message, *, session_id, attachments=(), action=None):
         """The HTTP boundary keeps the same lease until its transcript is persisted."""
         from datetime import timedelta
         session = self.store.one('sessions', {'session_id': session_id})
         before = (session['auth']['state'], (session.get('active_flow') or {}).get('status'))
         flow_before = (session.get('active_flow') or {}).get('flow')
         log.trace(session_id=session_id, turn_index=len(session.get('ui_history', [])) + 1, auth_before=before[0])
-        result = self._turn(session, message, attachments)
+        result = self._turn(session, message, attachments, action)
         if session.get('active_flow'):
             session['active_flow']['updated_at'] = utcnow()
         session['expires_at'] = utcnow() + timedelta(hours=get_settings().session['expires_hours'])
@@ -56,8 +58,22 @@ class Chat:
                   **({'flow': {'name': flow_name, 'state_before': before[1], 'state_after': after[1]}} if flow_name else {}))
         if before != after:
             log.step('SESSION', 'state transition', before=before, after=after)
-        return {**result, 'session_id': session['session_id'], 'state': session['auth']['state'], 'flow': session.get('active_flow'), 'options': self.options(session), 'attachments': session.get('attachments', [])}
+        return {**result, 'session_id': session['session_id'], 'state': session['auth']['state'], 'flow': session.get('active_flow'), 'options': self.options(session), 'actions': self.actions(result), 'attachments': session.get('attachments', [])}
 
+    @staticmethod
+    def actions(result):
+        # Code-handled buttons (not message text): the handoff offer follows every decline.
+        return [{'id': 'handoff', 'label': get_settings().contact['handoff_button']}] if result.get('offer_handoff') else []
+
+    def _handoff_action(self, session):
+        """The "Talk to a representative" click: the same request and audit trail as the escalate_to_human tool, no model call."""
+        cfg = get_settings()
+        log.path('button', reason='handoff action')
+        registry = Registry(session, self.store, message=cfg.contact['handoff_button'])
+        with log.span('API', 'code only reply', type='code_only', handler='handoff'):
+            result = registry.tools['escalate_to_human'].invoke({'reason': cfg.contact['handoff_reason']})
+        reply = contact_reply(result['data']['ref_no']) if result['ok'] else result['display']
+        return {'reply': reply, 'citations': [], 'tools_called': ['escalate_to_human']}
     def options(self, session):
         active = session.get('active_flow')
         if not active:
@@ -70,7 +86,7 @@ class Chat:
         return [option['label'] for option in step.get('options', [])] if step else []
 
     @traced('API', 'chat turn', type='turn')
-    def _turn(self, session, message, attachments):
+    def _turn(self, session, message, attachments, action=None):
         cfg, auth = get_settings(), session['auth']
         if len(message) > cfg.agent['max_message_chars']:
             log.trace(user_message=mask_text(message), limits_hit=['agent.max_message_chars'])
@@ -81,6 +97,10 @@ class Chat:
         if not re.search(r'\w', message):
             return {'reply': cfg.conversation['safe']['empty'], 'citations': [], 'tools_called': []}
         log.step('PREPASS', 'input extracted', message=None if parsed.code and auth['state'] == 'AWAITING_OTP' else parsed.text, hits=[name for name in ('mobile', 'account', 'code', 'postal_pin') if getattr(parsed, name)])
+        if action == 'handoff':
+            result = self._handoff_action(session)
+            self._history(session, parsed, result)
+            return result
         normalized = ' '.join(re.sub(r'[^\w\s]|_', '', message.lower()).split())
         for group, entry in cfg.conversation['smalltalk'].items():
             if normalized in entry['phrases']:
@@ -101,6 +121,15 @@ class Chat:
             document = uploads._owned(session['session_id'], attachment)
             if document.get('attachment', {}).get('status') not in {'Ready', 'Partial'}:
                 uploads.process(session['session_id'], attachment, defer_embeddings=True)
+        # Unsupported requests (raise a limit, block a card...) are declined by code; a flow collecting a slot keeps the words.
+        unsupported = None if session.get('active_flow') else decline(parsed.text)
+        if unsupported:
+            log.path('code_only', reason='unsupported request: ' + unsupported['topic'])
+            with log.span('API', 'code only reply', type='code_only', handler='unsupported', topic=unsupported['topic']):
+                pass
+            result = {'reply': unsupported['reply'], 'citations': [], 'tools_called': [], 'offer_handoff': True}
+            self._history(session, parsed, result)
+            return result
         fixed = None
         replay = []
         personal = any(word in parsed.command for word in cfg.conversation['personal'])
@@ -163,7 +192,7 @@ class Chat:
         if replay:
             with log.span('AUTH', 'replay held messages', type='auth', step='replay', count=len(replay)):
                 outputs = [self._agent(session, held['text']) for held in replay]
-            result = {'reply': '\n'.join(output['reply'] for output in outputs), 'citations': [citation for output in outputs for citation in output.get('citations', [])], 'tools_called': [name for output in outputs for name in output.get('tools_called', [])]}
+            result = {'reply': '\n'.join(output['reply'] for output in outputs), 'citations': [citation for output in outputs for citation in output.get('citations', [])], 'tools_called': [name for output in outputs for name in output.get('tools_called', [])], 'offer_handoff': any(output.get('offer_handoff') for output in outputs)}
         elif fixed:
             log.path('fast-otp' if auth['state'] != 'VERIFIED' or parsed.code else 'fast-confirm', reason=fixed['code'])
             with log.span('API', 'code only reply', type='code_only', handler='buttons' if auth['state'] == 'VERIFIED' else 'otp', code=fixed['code']):

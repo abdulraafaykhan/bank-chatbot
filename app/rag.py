@@ -38,6 +38,14 @@ def envelope(code, data=None, display="", hint=""):
     }
 
 
+def expand_query(query: str) -> str:
+    """The text index matches words only, so a query naming one member of a synonym group also gets the others."""
+    rules = get_settings().knowledge["retrieval"]
+    seen = lambda term: re.search(rf"\b{re.escape(term.lower())}\b", query.lower())
+    extra = [term for group in rules["query_synonyms"] if any(seen(term) for term in group) for term in group if not seen(term)]
+    return " ".join([query, *dict.fromkeys(extra)])[: rules["max_query_chars"]]
+
+
 def rrf(vector: list[dict], keyword: list[dict], k: int):
     rows, scores = {}, {}
     for source in (vector, keyword):
@@ -98,14 +106,21 @@ def search_knowledge(
     if namespace == "user":
         from app.ingest.models import utcnow
         filters["expires_at"] = {"$gt": utcnow()}
-    # The agent writes self-contained queries and no rewrite step exists, so original and used queries match.
-    log.attrs(query_original=query, query_used=query, filters=filters, top_k=top_k)
+    filter_retry = False
+    if not store.count("chunks", filters) and (product or doc_type):
+        # A category the model guessed (for example product=cheque_book) can match no document at all; that is
+        # a wrong guess, not an empty library, so search everything instead of reporting "no documents".
+        log.step("RAG", "category filter matched nothing; searching without it", product=product, doc_type=doc_type)
+        filters, filter_retry = {key: value for key, value in filters.items() if key not in {"product", "doc_type"}}, True
+    # The vector search embeds the customer's words; the keyword index also gets the configured synonyms.
+    keyword_query = expand_query(query)
+    log.attrs(query_original=query, query_used=keyword_query, filters=filters, top_k=top_k, filter_retry=filter_retry)
     if not store.count("chunks", filters):
         log.attrs(no_good_match=True, hits=[])
         return envelope(
             "NO_DOCUMENTS",
             {"items": [], "no_good_match": True},
-            cfg.knowledge["messages"]["no_documents"],
+            cfg.messages["tools"]["no_documents_bank" if namespace == "bank" else "no_documents_own"],
         )
     embeddings = embeddings or Embeddings(store)
     mark = perf_counter()
@@ -137,7 +152,7 @@ def search_knowledge(
     keyword_rows = store.aggregate(
         "chunks",
         [
-            {"$match": {**filters, "$text": {"$search": query}}},
+            {"$match": {**filters, "$text": {"$search": keyword_query}}},
             {"$sort": {"score": {"$meta": "textScore"}}},
             {"$limit": cfg.retrieval["candidates_each"]},
             # Exposes the text score so traces can show why a keyword hit ranked where it did; results are unchanged.
@@ -161,14 +176,8 @@ def search_knowledge(
         ]
     fuse_ms = (perf_counter() - mark) * 1000
     items, seen, used = [], set(), 0
-    query_words = set(re.findall(r"\w+", query.lower()))
     vector_scores = {row["chunk_id"]: row.get("vector_score", 0) for row in vector_rows}
-    best = 0.0
     for row in merged:
-        overlap = len(query_words & set(re.findall(r"\w+", row["text"].lower()))) / max(
-            1, len(query_words)
-        )
-        best = max(best, vector_scores.get(row["chunk_id"], 0), overlap)
         if row["section_id"] in seen:
             continue
         parent = store.one(
@@ -203,7 +212,10 @@ def search_knowledge(
         seen.add(row["section_id"])
         if len(items) >= min(top_k, cfg.retrieval["parents_to_model"]):
             break
-    low = best < cfg.retrieval["min_score"]
+    # Relevance comes from absolute scores, never from RRF rank (rank is relative: the best of bad hits still ranks first).
+    best = max(vector_scores.values(), default=0.0)
+    best_keyword = max((row.get("keyword_score") or 0 for row in keyword_rows), default=0.0)
+    low = best < cfg.retrieval["min_score"] and best_keyword < cfg.retrieval["keyword_min_score"]
     if namespace == "user" and low:
         # Atlas indexes lag right after upload and generic questions ("what does this say") score low, but a
         # customer's own small upload is still the answer; its text is session-scoped and still untrusted.
@@ -213,7 +225,7 @@ def search_knowledge(
     keyword_scores = {row["chunk_id"]: row.get("keyword_score") for row in keyword_rows}
     log.attrs(
         embed_ms=round(embed_ms, 2), vector_ms=round(vector_ms, 2), keyword_ms=round(keyword_ms, 2),
-        fuse_ms=round(fuse_ms, 2), no_good_match=low, best_score=round(best, 4), min_score=cfg.retrieval["min_score"],
+        fuse_ms=round(fuse_ms, 2), no_good_match=low, best_score=round(best, 4), min_score=cfg.retrieval["min_score"], best_keyword_score=round(best_keyword, 4), keyword_min_score=cfg.retrieval["keyword_min_score"],
         hits=[
             {"doc": row["doc_id"], "chunk": row["chunk_id"], "vector_score": vector_scores.get(row["chunk_id"]), "keyword_score": keyword_scores.get(row["chunk_id"]), "rrf_rank": rank, "used": row["chunk_id"] in used_ids}
             for rank, row in enumerate(merged[: cfg.observability.max_hits], 1)
