@@ -18,6 +18,16 @@ class Flows:
     def definition(self, name):
         return get_settings().flows[name]
 
+    @staticmethod
+    def hide_pin(session, text):
+        """The delivery PIN lives only in the local session: any text a model may see gets the configured placeholder instead."""
+        active, last = session.get('active_flow') or {}, session.get('last_submission') or {}
+        addresses = [active.get('slots', {}).get('address'), active.get('address_draft'), last.get('slots', {}).get('address')]
+        for pin in {address.get('pin') for address in addresses if isinstance(address, dict)} | {session.get('postal_pin')}:
+            if pin:
+                text = text.replace(str(pin), get_settings().conversation['safe']['postal_pin'])
+        return text
+
     def next_step(self, session):
         active = session.get('active_flow')
         if not active:

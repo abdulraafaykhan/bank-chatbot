@@ -167,7 +167,7 @@ def test_C1_C2_C3_C4_C6_C7(store, verified):
 
 
 def test_C5_multitool(store, verified):
-    store.data['rate_rows'].append({'namespace': 'bank', 'owner_key': 'bank', 'lifecycle': 'active', 'needs_review': False, 'product': 'fixed_deposit', 'effective_date': '2026-01-01', 'dims': {'tenure_months': 12, 'segment': 'general'}, 'values': {'rate_percent': '7.10'}, 'source': {'doc_id': 'rates', 'page': 1}, 'raw': {}})
+    store.data['rate_rows'].append({'row_id': 'row_fd12', 'namespace': 'bank', 'owner_key': 'bank', 'lifecycle': 'active', 'needs_review': False, 'product': 'fixed_deposit', 'effective_date': '2026-01-01', 'dims': {'tenure_months': 12, 'segment': 'general'}, 'values': {'rate_percent': '7.10'}, 'source': {'doc_id': 'rates', 'page': 1}, 'raw': {}})
     llm = FakeLLM([{'tool_calls': [{'name': 'get_balance', 'arguments': {}}, {'name': 'get_statement', 'arguments': {'period': 'last_10'}}, {'name': 'lookup_rate', 'arguments': {'product': 'fixed_deposit', 'tenure_months': 12, 'segment': 'general'}}]}, 'FD rate 7.10%.'])
     result = Chat(store, llm=llm).turn('balance last ten transactions FD rate', session_id=verified['session_id'])
     assert result['tools_called'] == ['get_balance', 'get_statement', 'lookup_rate']
@@ -244,13 +244,13 @@ def test_I1_I2_fallback_state(store, verified, monkeypatch, rate_limited):
     import httpx
     failure = groq.RateLimitError('test 429', response=httpx.Response(429, request=httpx.Request('POST', 'https://api.groq.com/openai/v1/chat/completions')), body={}) if rate_limited else TimeoutError()
     fake = FakeLLM([failure, 'Hello'])
-    def native(model, messages, registry):
+    def native(model, messages, registry, **kwargs):
         calls.append(model)
         return fake.chat(messages)
     monkeypatch.setattr(runner, '_native', native)
     result = Chat(store, runner=runner).turn('help me', session_id=verified['session_id'])
     assert result['reply'] == 'Hello' and len(calls) == 2
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise TimeoutError()
     monkeypatch.setattr(runner, '_native', fail)
     result = Chat(store, runner=runner).turn('help me', session_id=verified['session_id'])
@@ -521,3 +521,17 @@ def test_native_crewai_display_batch(store, verified, monkeypatch, mixed, expect
     assert len(requests) == expected_calls
     assert 'chequebook_set_slots' in result['tools_called']
     assert 'delivery' in result['reply'].lower()
+
+
+def test_postal_pin_is_not_sent_to_a_model_on_later_turns(store, verified):
+    # The summary shows the PIN to the customer; history, the flow line of the system prompt and tool results must not carry it to a provider.
+    Flows(store).set_slots(verified, 'chequebook', pages=40, delivery='normal')
+    Sessions(store).save(verified)
+    llm = FakeLLM([call('chequebook_set_slots', address={'mode': 'new', 'line1': '123 Main Street', 'city': 'Mumbai', 'state': 'MH'}), '', call('flow_status'), 'Your request is waiting for confirmation.'])
+    chat = Chat(store, llm=llm)
+    first = chat.turn('New address 123 Main Street Mumbai MH PIN 411001', session_id=verified['session_id'])
+    assert '411001' in first['reply']
+    sent = len(llm.calls)
+    chat.turn('what is the status of my request', session_id=verified['session_id'])
+    assert len(llm.calls) > sent and '411001' not in json.dumps(llm.calls[sent:])
+    assert '411001' not in json.dumps(store.one('sessions', {'session_id': verified['session_id']})['history'])

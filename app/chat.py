@@ -216,5 +216,5 @@ class Chat:
         cfg = get_settings()
         # Verification codes stay out of model history; labelled credentials are already masked.
         if not parsed.code:
-            session['history'].extend([{'role': 'user', 'content': parsed.text}, {'role': 'assistant', 'content': mask_text(result['reply'])}])
+            session['history'].extend([{'role': 'user', 'content': parsed.text}, {'role': 'assistant', 'content': self.flows.hide_pin(session, mask_text(result['reply']))}])
             session['history'] = session['history'][-cfg.session['history_turns'] * 2:]

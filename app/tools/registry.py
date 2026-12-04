@@ -185,7 +185,7 @@ class BoundTool(BaseTool):
         self.result_as_answer = bool(display)
         if self._structured is not None:
             self._structured.result_as_answer = bool(display)
-        return display or json.dumps(self._model_view(result), ensure_ascii=False, default=str)
+        return display or self._registry.flows.hide_pin(self._registry.session, json.dumps(self._model_view(result), ensure_ascii=False, default=str))
 
     @staticmethod
     def _model_view(result):

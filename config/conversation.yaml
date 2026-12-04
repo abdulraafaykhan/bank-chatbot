@@ -78,6 +78,7 @@ safe:
   account_change: Please verify the account you want to use before accessing its information.
   frozen: This account is frozen; account information is available, but new service
     requests are unavailable.
+  postal_pin: '[postal code]'
   statement_limit: Please choose a valid date range of at most {days} days, ending
     no later than today.
   statement_header: '| Date | Description | Direction | Amount |\n|---|---|---|---|'

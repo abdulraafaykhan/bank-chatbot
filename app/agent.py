@@ -196,7 +196,7 @@ def system_prompt(session, registry):
             flow_block = blocks['flow_block']['confirming'].format(flow_title=definition['title'])
         else:
             step = registry.flows.next_step(session)
-            flow_block = blocks['flow_block']['open'].format(flow_title=definition['title'], filled=mask_text(json.dumps(active['slots'])), missing=[step['slot']] if step else [], next_question=step['question'] if step else '')
+            flow_block = blocks['flow_block']['open'].format(flow_title=definition['title'], filled=registry.flows.hide_pin(session, mask_text(json.dumps(active['slots']))), missing=[step['slot']] if step else [], next_question=step['question'] if step else '')
     docs = registry.files()['data']['files']
     docs_block = blocks['docs_block']['some'].format(files=docs) if docs else blocks['docs_block']['none']
     prompt = cfg.prompts['agent_system']
@@ -223,7 +223,7 @@ class Runner:
                 tool = registry.tools.get(call['name'])
                 output = tool.invoke(call.get('arguments', {})) if tool and call['name'] in registry.visible() else {'ok': False, 'code': 'NOT_VERIFIED'}
                 outputs.append((call['name'], output))
-                messages.append({'role': 'tool', 'content': json.dumps(output)})
+                messages.append({'role': 'tool', 'content': registry.flows.hide_pin(registry.session, json.dumps(output))})
             display = registry.direct_display(outputs)
             if display:
                 return display
