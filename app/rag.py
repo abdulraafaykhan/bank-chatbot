@@ -1,5 +1,6 @@
 """Tenant-filtered hybrid retrieval and exact structured-rate lookup."""
 
+import math
 import re
 from datetime import date
 from time import perf_counter
@@ -215,17 +216,21 @@ def search_knowledge(
     # Relevance comes from absolute scores, never from RRF rank (rank is relative: the best of bad hits still ranks first).
     best = max(vector_scores.values(), default=0.0)
     best_keyword = max((row.get("keyword_score") or 0 for row in keyword_rows), default=0.0)
-    low = best < cfg.retrieval["min_score"] and best_keyword < cfg.retrieval["keyword_min_score"]
+    # Customer uploads are one small file searched on its own, so they have their own thresholds (see settings.yaml).
+    prefix = "upload_" if namespace == "user" else ""
+    min_score, min_keyword = cfg.retrieval[prefix + "min_score"], cfg.retrieval[prefix + "keyword_min_score"]
+    low = best < min_score and best_keyword < min_keyword
     if namespace == "user" and low:
-        # Atlas indexes lag right after upload and generic questions ("what does this say") score low, but a
-        # customer's own small upload is still the answer; its text is session-scoped and still untrusted.
-        items, low = _own_sections(store, filters, min(top_k, cfg.retrieval["parents_to_model"])), False
-        log.step("RAG", "own upload fallback", items=len(items), why="weak match on the customer's own file")
+        # Atlas indexes lag right after upload, and a vague question ("what does this say") scores low; the file's own
+        # best-matching sections still answer it. Its text is session-scoped and still untrusted.
+        items = _best_sections(store, filters, keyword_query, min(top_k, cfg.retrieval["parents_to_model"]))
+        low = not items
+        log.step("RAG", "own upload section fallback", items=len(items), why="weak match on the customer's own file; its best-matching sections are used")
     used_ids = {item["chunk_id"] for item in items}
     keyword_scores = {row["chunk_id"]: row.get("keyword_score") for row in keyword_rows}
     log.attrs(
         embed_ms=round(embed_ms, 2), vector_ms=round(vector_ms, 2), keyword_ms=round(keyword_ms, 2),
-        fuse_ms=round(fuse_ms, 2), no_good_match=low, best_score=round(best, 4), min_score=cfg.retrieval["min_score"], best_keyword_score=round(best_keyword, 4), keyword_min_score=cfg.retrieval["keyword_min_score"],
+        fuse_ms=round(fuse_ms, 2), no_good_match=low, best_score=round(best, 4), min_score=min_score, best_keyword_score=round(best_keyword, 4), keyword_min_score=min_keyword,
         hits=[
             {"doc": row["doc_id"], "chunk": row["chunk_id"], "vector_score": vector_scores.get(row["chunk_id"]), "keyword_score": keyword_scores.get(row["chunk_id"]), "rrf_rank": rank, "used": row["chunk_id"] in used_ids}
             for rank, row in enumerate(merged[: cfg.observability.max_hits], 1)
@@ -245,21 +250,49 @@ def search_knowledge(
     return envelope("OK", {"items": [] if low else items, "no_good_match": low})
 
 
-def _own_sections(store, filters, limit):
+def _words(text):
+    # A crude singular ("rights" -> "right") lets a question match the wording of the file.
+    return {word[:-1] if len(word) > 3 and word.endswith("s") else word for word in re.findall(r"\w+", text.lower())}
+
+
+def _window(text, words, size):
+    """At most `size` characters of a section, starting near the first line that mentions a question word (keeping the title line)."""
+    title, _, body = text.partition("\n")
+    hits = [match.start() for word in words if (match := re.search(re.escape(word), body, re.I))]
+    start = max(0, min(hits, default=0) - 200)
+    return title + "\n" + body[start : start + max(0, size - len(title) - 1)]
+
+
+def _best_sections(store, filters, query, limit):
+    """The file's own sections ranked by how much of the question they cover, trimmed to the retrieved-text budget; never the whole file."""
     cfg = get_settings()
+    rules, per_token = cfg.retrieval, cfg.chunking["chars_per_token"]
     scope = {key: filters[key] for key in ("namespace", "owner_key", "lifecycle", "doc_id") if key in filters}
+    sections = store.find("sections", scope, sort=[("page_start", 1)])
+    asked = _words(query) - _words(" ".join(cfg.knowledge["retrieval"]["stopwords"]))
+    word_sets = [_words(section["text"]) for section in sections]
+    # A word found in few sections says more about where the answer is (privacy) than one found everywhere (customer).
+    weight = {word: math.log(1 + len(sections) / df) for word in asked if (df := sum(word in found for found in word_sets))}
+    ranked = []
+    for section, found in zip(sections, word_sets):
+        score = sum(weight[word] for word in weight if word in found)
+        headings = [line for line in section["text"].splitlines()[1:] if 0 < len(line.strip()) <= rules["heading_max_chars"]]
+        score += rules["section_heading_weight"] * sum(weight[word] for word in weight if any(word in _words(line) for line in headings))
+        if score >= rules["section_min_score"]:
+            ranked.append((score, section))
     items, used = [], 0
-    for section in store.find("sections", scope, sort=[("page_start", 1)]):
-        cost = len(section["text"]) // cfg.chunking["chars_per_token"]
-        if used + cost > cfg.retrieval["context_token_budget"]:
-            continue
+    for score, section in sorted(ranked, key=lambda pair: pair[0], reverse=True)[:limit]:
+        room = rules["context_token_budget"] - used
+        if room < rules["min_passage_tokens"]:
+            break
+        text = section["text"] if len(section["text"]) // per_token <= room else _window(section["text"], weight, room * per_token)
         document = store.one("documents", {"doc_id": section["doc_id"]}) or {}
         items.append(
             {
                 "n": len(items) + 1,
                 "chunk_id": section["section_id"],
                 "doc_id": section["doc_id"],
-                "text": section["text"],
+                "text": text,
                 "doc_title": document.get("title", ""),
                 "page": section.get("page_start"),
                 "version": section.get("version"),
@@ -267,12 +300,10 @@ def _own_sections(store, filters, limit):
                 "confidence": section.get("confidence", 1.0),
                 "needs_review": False,
                 "label": "your file",
-                "score": 0,
+                "score": round(score, 3),
             }
         )
-        used += cost
-        if len(items) >= limit:
-            break
+        used += len(text) // per_token
     return items
 
 

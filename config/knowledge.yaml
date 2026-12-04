@@ -1,5 +1,8 @@
 parsing:
   digital_min_chars: 30
+  # A picture inside a document is decorative when it is small, or when the same picture sits on several pages (a letterhead or logo).
+  embedded_image_min_pixels: 40000
+  embedded_image_repeat_pages: 2
   header_scan_rows: 12
   max_input_tokens: 2048
   executable_extensions: [exe, dll, bat, cmd, ps1, com, scr, msi, js, vbs]
@@ -16,7 +19,7 @@ images:
   crop_padding: 12
   edge_margin: 8
   edge_ink_pixels: 20
-  cache_version: 3
+  cache_version: 4
   paragraph_min_words: 8
   paragraph_min_density: 0.00001
   blur_variance_min: 8
@@ -35,6 +38,7 @@ images:
     status: {type: text, title: Status, aliases: ["payment status", "transaction status", result]}
     account: {type: id, title: Account, aliases: ["account number", "account no", "a/c no", "a/c number", "beneficiary account", "to account", "from account", "debit account", "credit account", "account digits"]}
     name: {type: text, title: Name, aliases: [beneficiary, "beneficiary name", payee, "paid to", "paid by", sender, receiver, "sender name", "receiver name", "account holder"]}
+  embedded_min_words: 3               # a picture inside a document with fewer words than this is a logo or icon, not content
   default_type: text                  # type of a field the dictionary does not know
   skip_keys: [kind, type, truncated, notes, footnotes, footnote, uncertain, confidence, overall_confidence]
   # Characters a slip font makes ambiguous, folded together when ids are compared (case is always ignored).
@@ -61,6 +65,9 @@ retrieval:
   index_poll_seconds: 3
   tenure_max_months: 480
   rate_keys: [rate_percent, fee_percent, amount_paise]
+  # Words that say nothing about which section of a file answers a question.
+  stopwords: [a, an, and, are, about, any, as, at, be, by, can, do, does, document, file, for, from, have, how, i, in, is, it, me, my, of, "on", or, say, says, specifically, tell, that, the, there, this, to, what, which, with, you]
+  max_notes: 3                        # image notes shown on one file; the rest are counted
   # The keyword index matches words only; a query naming one member of a group also searches for the others.
   query_synonyms:
     - [pages, page, leaves, leaf]
@@ -88,7 +95,17 @@ worker:
 messages:
   unreadable: "I cannot read this image reliably. Please send a clearer crop."
   vlm_only: "Only the vision model could read this image, so please confirm any numbers before relying on them."
-  confirm_numbers: "The image readings disagree. Please confirm the value before using it."
+  # Notes about images inside a file, in plain words. {page} is the page the image is on.
+  field_mismatch: "On page {page}, two readings of the {field} in an image disagree. Please confirm the value before using it."
+  field_unreadable: "On page {page}, the {field} in an image could not be read."
+  cell_mismatch: "On page {page}, the table value in row {row}, column {col} could not be confirmed."
+  cell_unreadable: "On page {page}, the table value in row {row}, column {col} could not be read."
+  cut_off: "On page {page}, an image looks cut off, so some values may be missing."
+  image_unreadable: "An image on page {page} could not be read."
+  vlm_limit: "An image on page {page} was only read in part because of the upload limit."
+  check_value: "On page {page}, a value in an image could not be checked."
+  notes_more: "{count} more image note(s) were not shown."
+  unreadable_pages: "{count} of {total} pages could not be read."
   partial: "Processed {done} of {total} pages; the remaining pages exceed the upload limit."
   chunks_partial: "Only the chunks within your upload allowance were processed."
   quota_wait: "Upload processing is waiting for the embedding budget; bank questions remain available."

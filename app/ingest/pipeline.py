@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -15,6 +16,25 @@ from app.ingest.store import Store
 from app.ingest.validation import validate_file
 from app.llm import QuotaExceeded, FakeLLM
 from app.log import log
+
+
+def image_notes(flags):
+    """Plain-words notes about images inside a file: one per distinct problem, naming the field or table cell, never a generic "readings disagree"."""
+    messages, notes = get_settings().knowledge["messages"], []
+    for flag in flags:
+        kind, _, detail = flag["reason"].partition(":")
+        cell = re.fullmatch(r"(\d+):(\d+)", detail)
+        if cell and kind in {"numeric_disagreement", "unreadable_cell"}:
+            key = "cell_mismatch" if kind == "numeric_disagreement" else "cell_unreadable"
+        elif kind in {"field_mismatch", "numeric_disagreement"}:
+            key = "field_mismatch"
+        else:
+            key = {"unreadable_field": "field_unreadable", "truncated": "cut_off", "unreadable_image": "image_unreadable", "vlm_only": "vlm_only", "vlm_page_limit": "vlm_limit"}.get(kind, "check_value")
+        field = detail.strip(".").removesuffix(".value").replace("_", " ").replace(".", " / ")
+        notes.append(messages[key].format(page=flag["page"], field=field, row=int(cell[1]) + 1 if cell else "", col=int(cell[2]) + 1 if cell else ""))
+    notes = list(dict.fromkeys(notes))
+    shown = get_settings().knowledge["retrieval"]["max_notes"]
+    return notes if len(notes) <= shown else [*notes[:shown], messages["notes_more"].format(count=len(notes) - shown)]
 
 
 class Pipeline:
@@ -126,19 +146,20 @@ class Pipeline:
                     vlm_pages += 1
                     return True
 
-                flags = []
+                flags, unreadable_pages = [], set()
                 for element in elements:
                     if element.type != "image":
                         resolved.append(element)
                         continue
-                    with log.span("INGEST", "image", type="ingest_stage", stage="image", doc=document["doc_id"], page=element.page):
+                    embedded = bool(element.content.get("embedded"))
+                    with log.span("INGEST", "image", type="ingest_stage", stage="image", doc=document["doc_id"], page=element.page, embedded=embedded):
                         result = self.images.extract(
                             base64.b64decode(element.content["base64"]),
                             owner_key,
                             mode="online" if customer else "ingest",
                             budget=budget,
                             doc_id=document['doc_id'], filename=document['filename'], page=element.page,
-                            bbox=element.bbox, namespace=document['namespace'],
+                            bbox=element.bbox, namespace=document['namespace'], embedded=embedded,
                         )
                     if result.get("needs_retry"):
                         # Keep the parse checkpoint so a resume only retries failed crops.
@@ -152,6 +173,9 @@ class Pipeline:
                         {"page": element.page, "reason": flag}
                         for flag in result["flags"]
                     )
+                    # A page that is only a picture and could not be read is missing text; a problem with a picture inside a page of text is not.
+                    if not embedded and "unreadable_image" in result["flags"]:
+                        unreadable_pages.add(element.page)
                     structured = result.get("structured")
                     common = {
                         "page": element.page,
@@ -175,7 +199,7 @@ class Pipeline:
                                     **common,
                                 )
                             )
-                    elif result["text"]:
+                    elif result["text"] and "unreadable_image" not in result["flags"]:
                         resolved.append(
                             Element(type="text", content=result["text"], **common)
                         )
@@ -186,16 +210,13 @@ class Pipeline:
                     warnings=[],
                     counts={"ocr_pages": ocr_pages, "vlm_pages": vlm_pages},
                 )
+                # "Partial" means some of the file's text is missing; image notes never change the status.
+                incomplete = []
                 if processed < total:
-                    document["warnings"].append(
-                        cfg.knowledge["messages"]["partial"].format(
-                            done=processed, total=total
-                        )
-                    )
-                if flags:
-                    reasons = {flag["reason"] for flag in flags}
-                    message = "unreadable" if "unreadable_image" in reasons else "vlm_only" if "vlm_only" in reasons else "confirm_numbers"
-                    document["warnings"].append(cfg.knowledge["messages"][message])
+                    incomplete.append(cfg.knowledge["messages"]["partial"].format(done=processed, total=total))
+                if unreadable_pages:
+                    incomplete.append(cfg.knowledge["messages"]["unreadable_pages"].format(count=len(unreadable_pages), total=total))
+                notes = image_notes([flag for flag in flags if not (flag["reason"] == "unreadable_image" and flag["page"] in unreadable_pages)])
                 log.step('INGEST', 'stage', doc=document['doc_id'], stage='chunk')
                 with log.span('CHUNK', 'build chunks', type='ingest_stage', stage='chunk', doc=document['doc_id']) as stage:
                     sections, chunks = chunk_elements(resolved, document)
@@ -216,9 +237,7 @@ class Pipeline:
                     )
                     if len(chunks) > available:
                         chunks = chunks[: max(0, available)]
-                        document["warnings"].append(
-                            cfg.knowledge["messages"]["chunks_partial"]
-                        )
+                        incomplete.append(cfg.knowledge["messages"]["chunks_partial"])
                     # Reserve only new chunks; resume overwrites deterministic identities.
                     new_chunks = len(chunks) - self.store.count(
                         "chunks", {"doc_id": document["doc_id"]}
@@ -254,9 +273,8 @@ class Pipeline:
                     stage.update(sections=len(sections), chunks=len(chunks), tables=tables_count)
                 document["counts"].update(chunks=len(chunks), tables=tables_count)
                 document["embedding_state"] = "pending"
-                document["processing_state"] = (
-                    "partial" if document["warnings"] or flags else "ready"
-                )
+                document["warnings"] = [*incomplete, *notes]
+                document["processing_state"] = "partial" if incomplete else "ready"
                 self.store.put("documents", identity, document)
                 job.update(
                     stage="embed", cursor=0, chunks_total=len(chunks), chunks_done=0

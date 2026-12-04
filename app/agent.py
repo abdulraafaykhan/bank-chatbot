@@ -293,8 +293,7 @@ class Runner:
         # A search the turn limits refused found nothing and says nothing about relevance.
         results = [(name, result) for name, result in registry.results if result['code'] != 'RATE_LIMITED']
         searches = [(name, result) for name, result in results if name.startswith('search_')]
-        return (bool(results) and len(searches) == len(results) and any(name == 'search_bank_knowledge' for name, _ in searches)
-                and all(result['data'].get('no_good_match') for _, result in searches))
+        return bool(results) and len(searches) == len(results) and all(result['data'].get('no_good_match') for _, result in searches)
 
     def _decline(self, key):
         return {'reply': get_settings().messages['answers'][key], 'citations': [], 'usage': self.usage, 'offer_handoff': True}
@@ -386,7 +385,7 @@ class Runner:
         # A search that found nothing relevant is declined by code, whatever the model wrote, so nothing is made up.
         if self._nothing_found(registry):
             log.step('VERIFY', 'no good match; configured decline', why='every search was below the relevance thresholds')
-            return self._decline('not_found')
+            return self._decline('not_found' if any(name == 'search_bank_knowledge' for name, _ in registry.results) else 'not_found_own')
         reply = canonical_citations(reply)
         # Only exact-display tools are appended; other tool displays (such as a search message) are for the model only.
         shown = cfg.conversation['display_tools']

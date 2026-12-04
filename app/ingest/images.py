@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from app.config import ROOT, get_settings
-from app.ingest.fields import apply_fields, compare_fields, crop_field, finalize, render_fields, reported_confidence, resolve, summarize, table_entry
+from app.ingest.fields import apply_fields, compare_fields, crop_field, finalize, ocr_fields, render_fields, reported_confidence, resolve, summarize, table_entry
 from app.ingest.models import digest, utcnow
 from app.llm import LLMClient, QuotaExceeded, record_usage
 from app.log import log, mask_text, mask_payload
@@ -263,7 +263,8 @@ class ImageCascade:
         value = answer.get("value") if isinstance(answer, dict) else None
         return None if value is None else str(value)
 
-    def extract(self, blob: bytes, owner_key: str, *, mode: str, budget=None, doc_id=None, filename='', page=1, bbox=None, namespace=None):
+    def extract(self, blob: bytes, owner_key: str, *, mode: str, budget=None, doc_id=None, filename='', page=1, bbox=None, namespace=None, embedded=False):
+        """`embedded` is a picture inside a document whose text is already extracted: only table or form content is worth the model."""
         cfg = get_settings()
         with Image.open(io.BytesIO(blob)) as original:
             image = original.convert("RGB")
@@ -322,13 +323,19 @@ class ImageCascade:
             variance = float(
                 np.var(np.asarray(image.convert("L").filter(ImageFilter.FIND_EDGES)))
             )
-            if variance < settings["blur_variance_min"]:
+            if embedded and (variance < settings["blur_variance_min"] or len(text.split()) < settings["embedded_min_words"]):
+                # A logo, icon or blurred picture inside a document is decoration: nothing to read, nothing to flag.
+                result.update(text="", method="decorative", classification="decorative", confidence=1.0)
+            elif variance < settings["blur_variance_min"]:
                 result.update(
                     text=cfg.knowledge["messages"]["unreadable"],
                     flags=["unreadable_image"],
                     needs_review=True,
                     validated=False,
                 )
+            elif embedded and kind != "table" and not critical and not ocr_fields(ocr_lines(blocks)):
+                # Prose or a caption inside a picture, with no fields to compare: its OCR text is kept and the model is not asked.
+                pass
             elif (
                 not blocks
                 or kind != "paragraph"
@@ -462,7 +469,8 @@ class ImageCascade:
                         flags.append("unreadable_image")
                     if not structured and critical:
                         flags.append("unverified_numeric_image")
-                    if edge_cut:
+                    # Ink at the bottom edge only means a cut-off table row; for anything else the model's own "truncated" is the signal.
+                    if (edge_cut and kind == "table") or (structured or {}).get("truncated") is True:
                         flags.append("truncated")
                     # No local text at all: whatever the model read has nothing to verify it, so it is low trust.
                     nothing_read = not blocks and not any(item["vlm"] for item in fields)

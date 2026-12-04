@@ -23,6 +23,37 @@ def picture(
     )
 
 
+def embedded(blob: bytes, page: int, *, bbox=None, mime="image/png") -> Element | None:
+    """A picture inside a document (not a page render, not the upload itself); None when it is too small to carry content."""
+    import io
+
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(blob)) as image:
+            small = image.width * image.height < get_settings().knowledge["parsing"]["embedded_image_min_pixels"]
+    except Exception:
+        small = False
+    if small:
+        log.step("PARSE", "small embedded image skipped", page=page, why="too small to carry content (an icon, bullet or rule)")
+        return None
+    element = picture(blob, page, bbox=bbox, mime=mime)
+    element.content["embedded"] = True
+    return element
+
+
+def drop_repeated(elements: list) -> list:
+    """A picture that sits on several pages is a letterhead or logo, not content."""
+    pages = {}
+    for element in elements:
+        if element.type == "image" and element.content.get("embedded"):
+            pages.setdefault(element.content["base64"], set()).add(element.page)
+    repeated = {image for image, found in pages.items() if len(found) >= get_settings().knowledge["parsing"]["embedded_image_repeat_pages"]}
+    if repeated:
+        log.step("PARSE", "repeated embedded image skipped", images=len(repeated), why="the same picture on several pages is a letterhead or logo")
+    return [element for element in elements if not (element.type == "image" and element.content.get("embedded") and element.content["base64"] in repeated)]
+
+
 def table(
     rows, page: int, *, section="", sheet=None, method="table_parser"
 ) -> Element | None:
@@ -78,14 +109,9 @@ def _pdf(path: Path, customer: bool):
                         xref = info.get("xref", 0)
                         if xref:
                             data = doc.extract_image(xref)
-                            elements.append(
-                                picture(
-                                    data["image"],
-                                    number + 1,
-                                    bbox=list(info["bbox"]),
-                                    mime=f"image/{data['ext']}",
-                                )
-                            )
+                            picture_element = embedded(data["image"], number + 1, bbox=list(info["bbox"]), mime=f"image/{data['ext']}")
+                            if picture_element:
+                                elements.append(picture_element)
                 else:
                     if customer and scanned >= cfg.uploads["scanned_pages_per_file"]:
                         break
@@ -94,7 +120,7 @@ def _pdf(path: Path, customer: bool):
                     elements.append(picture(pix.tobytes("png"), number + 1))
                 processed += 1
                 log.step("PARSE", "PDF page", page=number + 1, digital=digital)
-    return elements, total, processed
+    return drop_repeated(elements), total, processed
 
 
 def _pptx(path: Path, customer: bool):
@@ -115,9 +141,9 @@ def _pptx(path: Path, customer: bool):
             for child in shape.shapes:
                 shape_elements(child, page)
         elif shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
-            elements.append(
-                picture(shape.image.blob, page, mime=shape.image.content_type)
-            )
+            picture_element = embedded(shape.image.blob, page, mime=shape.image.content_type)
+            if picture_element:
+                elements.append(picture_element)
         elif shape.has_table:
             item = table(
                 [[cell.text for cell in row.cells] for row in shape.table.rows], page
@@ -151,7 +177,7 @@ def _pptx(path: Path, customer: bool):
                         source_method="text_layer",
                     )
                 )
-    return elements, total, end
+    return drop_repeated(elements), total, end
 
 
 def _docx(path: Path, customer: bool):
@@ -180,7 +206,9 @@ def _docx(path: Path, customer: bool):
     for shape in doc.inline_shapes:
         for blip in shape._inline.iter(qn("a:blip")):
             part = doc.part.related_parts[blip.get(qn("r:embed"))]
-            elements.append(picture(part.blob, 1, mime=part.content_type))
+            picture_element = embedded(part.blob, 1, mime=part.content_type)
+            if picture_element:
+                elements.append(picture_element)
     return elements, 1, 1
 
 

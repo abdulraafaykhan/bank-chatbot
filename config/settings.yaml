@@ -97,6 +97,15 @@ retrieval:
   rerank_to: 6
   parents_to_model: 5
   context_token_budget: 1200
+  # A customer's upload is one small file searched on its own, so it has its own gate. Measured on a 7-page policy PDF:
+  # questions about it score 0.83-0.88 (vague ones such as "summarise this document" 0.81), unrelated ones at most 0.77.
+  upload_min_score: 0.79
+  upload_keyword_min_score: 3.0
+  # A weak match on an upload falls back to the file's own sections, ranked by the question's words
+  # (rarer words count more, and so do words on short heading lines); the best ones are sent within context_token_budget.
+  section_min_score: 1.0
+  section_heading_weight: 2
+  heading_max_chars: 80
   # Per-turn limits across all searches of one question (the model may search more than once).
   max_searches_per_turn: 2
   max_passages_per_turn: 6
@@ -105,7 +114,7 @@ retrieval:
   repeat_query_similarity: 0.7  # word overlap (Jaccard) at which a query counts as a repeat of an earlier one
   # Absolute relevance gate (not RRF rank). Measured on gemini-embedding-001 over the sample bank documents:
   # on-topic questions score 0.87+ (vector), off-topic ones at most 0.79, so 0.83 sits in the gap. Re-tune when the corpus or embedding model changes.
-  min_score: 0.83             # best vector similarity needed to answer
+  min_score: 0.83             # best vector similarity needed to answer (bank documents)
   keyword_min_score: 2.5      # or a best keyword (textScore) at least this strong; on-topic 1.5-3.9, off-topic up to 1.1, so only strong lexical matches count
 
 statement:
