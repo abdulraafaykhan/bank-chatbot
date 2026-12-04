@@ -87,3 +87,4 @@ upload:
   unreadable_image: "I can't read this image reliably. Could you send a clearer one?"
   expired: "This file has expired and was removed."
   deleted: "I've deleted {n} file(s)."
+  not_retryable: "Nothing in this file can be fixed by trying again."

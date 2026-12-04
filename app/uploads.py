@@ -16,6 +16,7 @@ from app.ingest.store import Store
 from app.ingest.validation import InvalidFile, validate_file
 from app.llm import QuotaExceeded
 from app.log import log, request_context
+from app.reasons import upload_reason
 from app.usage import token_scope
 
 
@@ -68,6 +69,7 @@ class UploadService:
             "kind": "image" if ext in {"png", "jpg", "jpeg", "webp"} else "document",
             "status": "Uploading",
             "warnings": [],
+            "status_reason": [],
         }
         doc = {
             **DocumentMeta(title=safe_name).model_dump(),
@@ -118,19 +120,25 @@ class UploadService:
             log.upload_details(parser=document['mime'], ocr_pages=result.get('counts', {}).get('ocr_pages', 0),
                                vlm_pages=result.get('counts', {}).get('vlm_pages', 0), embed_chunks=result.get('counts', {}).get('chunks', 0))
             document = self.store.one("documents", {"doc_id": document["doc_id"]})
-            log.trace(ingest_status=status)
-            self._status(document, status, result.get("warnings", []))
+            reasons = document.get("status_reason", [])
+            log.trace(ingest_status=status, status_reason=reasons)
+            self._status(document, status, result.get("warnings", []), reasons)
             return document["attachment"]
-        except QuotaExceeded:
-            log.trace(ingest_status="Processing", limits_hit=["quotas.embed_requests_per_day"])
+        except QuotaExceeded as exc:
+            reasons = [upload_reason("vlm_quota_exhausted" if "vision" in str(exc).lower() or "vlm" in str(exc).lower() else "embed_quota_exhausted")]
+            log.trace(ingest_status="Processing", limits_hit=["quotas.embed_requests_per_day"], status_reason=reasons)
             self._status(
                 document,
                 "Processing",
                 [get_settings().knowledge["messages"]["quota_wait"]],
+                reasons,
             )
             return document["attachment"]
         except Exception as exc:
-            log.trace(ingest_status="Failed", error_summary=type(exc).__name__)
+            # Too large and unreadable are the two causes a customer can act on; everything else is a file that could not be opened.
+            too_large = isinstance(exc, InvalidFile) and str(exc) == get_settings().knowledge["parsing"]["too_large_error"]
+            reasons = [upload_reason("image_too_large" if too_large and document["attachment"]["kind"] == "image" else "parse_error")]
+            log.trace(ingest_status="Failed", error_summary=type(exc).__name__, status_reason=reasons)
             self._status(
                 document,
                 "Failed",
@@ -139,13 +147,16 @@ class UploadService:
                     if isinstance(exc, InvalidFile)
                     else get_settings().knowledge["parsing"]["corrupt_error"]
                 ],
+                reasons,
             )
             return document["attachment"]
 
-    def _status(self, document, status, warnings=None):
+    def _status(self, document, status, warnings=None, reasons=None):
         document["attachment"].update(
             status=status, warnings=warnings or document.get("warnings", [])
         )
+        if reasons is not None:
+            document["attachment"]["status_reason"] = reasons
         self.store.patch(
             "documents",
             {"doc_id": document["doc_id"]},
@@ -154,6 +165,29 @@ class UploadService:
         log.step(
             "UPLOAD", "status", attachment=document["attachment"]["id"], status=status
         )
+
+    def retry(self, owner_key, attachment_id):
+        """Retry only what failed: the cached results of the crops the image reader could not read are dropped, the parse checkpoint and the good crops are kept, and the worker picks the file up again."""
+        document = self._owned(owner_key, attachment_id)
+        if not any(item.get("retryable") for item in document.get("status_reason", [])):
+            raise ValueError(get_settings().messages["upload"]["not_retryable"])
+        doc_id = document["doc_id"]
+        failed = [row for row in self.store.find("extractions", {"doc_id": doc_id, "owner_key": owner_key}) if row.get("result", {}).get("failure") or "unreadable_image" in row.get("flags", [])]
+        for row in failed:
+            self.store.delete("extractions", {"extraction_id": row["extraction_id"]})
+        # A failed answer may sit in the on-disk vision cache; crops that were read stay cached in the extraction rows above.
+        for cached in (ROOT / "data/test_cache").glob(f"vision_{digest(owner_key)}_*.json"):
+            cached.unlink(missing_ok=True)
+        removed = self.store.delete("chunks", {"doc_id": doc_id, "owner_key": owner_key})
+        for name in ("sections", "rate_rows", "rate_tables"):
+            self.store.delete(name, {"doc_id": doc_id, "owner_key": owner_key})
+        self.store.patch("sessions", {"session_id": owner_key}, {"$inc": {"counters.embed_chunks_used": -removed}})
+        job = {**document.get("job", {}), "state": "needs_retry", "stage": "parse", "updated_at": utcnow()}
+        document.update(processing_state="needs_retry", retry_after=utcnow(), embedding_state="pending", status_reason=[], job=job)
+        document["attachment"].update(status="Processing", warnings=[], status_reason=[])
+        self.store.put("documents", {"doc_id": doc_id}, document)
+        log.step("UPLOAD", "retry requested", attachment=attachment_id, crops=len(failed))
+        return document["attachment"]
 
     def _owned(self, owner, attachment):
         document = self.store.one(

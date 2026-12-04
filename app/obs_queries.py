@@ -11,6 +11,7 @@ import base64
 import json
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -32,6 +33,9 @@ class Filters:
     model: str | None = None
     tool: str | None = None
     status: str | None = None
+    outcome: str | None = None
+    intent: str | None = None
+    reason: str | None = None
     limit: int = 50
     cursor: str | None = None
 
@@ -50,6 +54,25 @@ def default_filters(**given) -> Filters:
     start = given.pop('start', None) or end - parse_range(cfg.default_time_range)
     limit = min(given.pop('limit', None) or cfg.page_size, cfg.page_size_max)
     return Filters(start=start, end=end, limit=limit, **given)
+
+
+DECLINED = {'declined', 'unsupported'}
+ANSWERED = {'answered', 'code_only', 'handoff'}
+
+
+def outcome_of(row: dict) -> str:
+    """The stored outcome; a turn stored before outcomes existed counts as answered unless it failed."""
+    return row.get('outcome') or ('error' if row.get('status') == 'error' else 'answered')
+
+
+def reason_entries(codes) -> list[dict]:
+    """Reason codes with their plain-English sentence and severity from config/reasons.yaml."""
+    cfg = get_settings().reasons
+    found = []
+    for code in codes or []:
+        meta = cfg['turn_reasons'].get(code) or ({'sentence': cfg['upload_reasons'][code]['message'], 'severity': cfg['upload_reasons'][code]['severity']} if code in cfg['upload_reasons'] else {})
+        found.append({'code': code, 'sentence': meta.get('sentence', code), 'severity': meta.get('severity', 'info')})
+    return found
 
 
 def percentile(values: list[float], pct: float) -> float | None:
@@ -117,6 +140,12 @@ class Query:
             query['session_id'] = f.session_id
         if f.status:
             query['status'] = f.status
+        if f.outcome:
+            query['outcome'] = f.outcome
+        if f.intent:
+            query['intent'] = f.intent
+        if f.reason:
+            query['reason_codes'] = f.reason
         if f.model:
             query['models_used'] = {'$in': variants(f.model)}
         if f.tool:
@@ -133,7 +162,7 @@ class Query:
 
     def scoped(self) -> bool:
         f = self.f
-        return bool(f.session_id or f.status or f.tool or f.model)
+        return bool(f.session_id or f.status or f.tool or f.model or f.outcome or f.intent or f.reason)
 
     def spans(self, types: list[str], *, projection=LIGHT_SPAN, extra: dict | None = None, trace_ids: list[str] | None = None) -> list[dict]:
         query: dict = {'type': {'$in': types}, 'started_at': {'$gte': self.f.start, '$lte': self.f.end}, **(extra or {})}
@@ -199,7 +228,10 @@ def overview(store, f: Filters) -> dict:
     fallback_rate, escalation_rate (share of sessions), code_only_share (share of turns with no model call).
     series: one point per bucket {t, turns, errors, p50_ms, p95_ms, tokens_in, tokens_out, cost_usd_est, shadow_cost_usd};
     sparklines: the same series as {metric: [values]}. model_share: [{model, calls, tokens, share}] from model spans.
-    warnings: [{code, level, message, value, threshold}] from config thresholds.
+    feature_health: one row per intent {intent, turns, answered, declined, error (shares), p50_ms, avg_tokens_in}; answered counts model answers, code-only
+    answers and handoffs. decline_reasons: [{code, sentence, severity, count}] over declined, unsupported and failed turns, most frequent first.
+    partial_upload_reasons: [{code, message, severity, retryable, count}] over uploads that are partial or failed.
+    warnings: [{code, level, message, value, threshold}] from config thresholds (error rate, model error rate, fallback rate, average input tokens, slow turns, quotas, dropped writes).
     """
     q = Query(store, f)
     cfg = q.cfg
@@ -214,6 +246,7 @@ def overview(store, f: Filters) -> dict:
         'fallback_rate': rate(sum(bool(r['fallback_used']) for r in turns), len(turns)),
         'escalation_rate': rate(sum(bool(s.get('escalated')) for s in sessions), len(sessions)),
         'code_only_share': rate(sum(r.get('path') in CODE_ONLY_PATHS for r in turns), len(turns)),
+        'avg_tokens_in': round(sum(r['tokens_in'] for r in turns) / len(turns)) if turns else 0,
     }
     width, count = buckets(f, cfg.chart_buckets)
     groups: list[list[dict]] = [[] for _ in range(count)]
@@ -240,22 +273,53 @@ def overview(store, f: Filters) -> dict:
     shares: dict[str, dict] = {}
     for span in q.spans(MODEL_SPANS, trace_ids=[r['trace_id'] for r in turns] if q.scoped() else None):
         model = obs.bare_model(str(attrs(span).get('model') or 'unknown'))
-        entry = shares.setdefault(model, {'model': model, 'calls': 0, 'tokens': 0})
+        entry = shares.setdefault(model, {'model': model, 'calls': 0, 'tokens': 0, 'errors': 0})
         entry['calls'] += 1
+        entry['errors'] += span['status'] == 'error'
         entry['tokens'] += attrs(span).get('tokens_in', 0) + attrs(span).get('tokens_out', 0)
     total_calls = sum(entry['calls'] for entry in shares.values())
     model_share = sorted(({**entry, 'share': rate(entry['calls'], total_calls)} for entry in shares.values()), key=lambda entry: -entry['calls'])
     failing = [r for r in turns if r['status'] == 'error']
+    uploads = q.traces(kind='ingest')
     return {
-        'meta': q.meta(), 'kpis': kpis, 'sparklines': sparklines, 'series': series, 'model_share': model_share,
-        'warnings': warnings(store, kpis, turns),
+        'meta': q.meta(), 'kpis': kpis, 'sparklines': sparklines, 'series': series, 'model_share': [{key: value for key, value in entry.items() if key != 'errors'} for entry in model_share],
+        'feature_health': feature_health(turns), 'decline_reasons': decline_reasons(turns), 'partial_upload_reasons': partial_upload_reasons(uploads),
+        'warnings': warnings(store, kpis, turns, model_share),
         'recent_errors': [{'trace_id': r['trace_id'], 'started_at': iso(r['started_at']), 'session_id': r.get('session_id'), 'error_summary': r.get('error_summary'), 'seeded': bool(r.get('seeded'))} for r in failing[:10]],
         'slowest_turns': [{'trace_id': r['trace_id'], 'started_at': iso(r['started_at']), 'duration_ms': r['duration_ms'], 'status': r['status'], 'user_message': (r.get('user_message') or '')[:120] or None, 'seeded': bool(r.get('seeded'))}
                           for r in sorted(turns, key=lambda r: -r['duration_ms'])[:10]],
     }
 
 
-def warnings(store, kpis: dict, turns: list[dict]) -> list[dict]:
+def feature_health(turns: list[dict]) -> list[dict]:
+    groups: dict[str, list[dict]] = {}
+    for row in turns:
+        groups.setdefault(row.get('intent') or 'other', []).append(row)
+    table = []
+    for intent, rows in groups.items():
+        outcomes = [outcome_of(r) for r in rows]
+        table.append({'intent': intent, 'turns': len(rows), 'answered': rate(sum(o in ANSWERED for o in outcomes), len(rows)), 'declined': rate(sum(o in DECLINED for o in outcomes), len(rows)),
+                      'error': rate(sum(o == 'error' for o in outcomes), len(rows)), 'p50_ms': percentile([r['duration_ms'] for r in rows], 50), 'avg_tokens_in': round(sum(r['tokens_in'] for r in rows) / len(rows))})
+    return sorted(table, key=lambda row: -row['turns'])
+
+
+def decline_reasons(turns: list[dict]) -> list[dict]:
+    counts = Counter(code for r in turns if outcome_of(r) in DECLINED | {'error'} for code in r.get('reason_codes') or [])
+    return [{**reason_entries([code])[0], 'count': count} for code, count in counts.most_common(8)]
+
+
+def partial_upload_reasons(uploads: list[dict]) -> list[dict]:
+    """How many uploads each status_reason code touched (once per upload), with its message and whether trying again can help."""
+    seen: dict[str, dict] = {}
+    counts: Counter = Counter()
+    for row in uploads:
+        for code in dict.fromkeys(entry['code'] for entry in row.get('status_reason') or []):
+            counts[code] += 1
+            seen.setdefault(code, next(entry for entry in row['status_reason'] if entry['code'] == code))
+    return [{'code': code, 'message': seen[code]['message'], 'severity': seen[code]['severity'], 'retryable': seen[code]['retryable'], 'count': count} for code, count in counts.most_common(8)]
+
+
+def warnings(store, kpis: dict, turns: list[dict], models: list[dict] | None = None) -> list[dict]:
     cfg = get_settings().observability
     found = []
 
@@ -266,6 +330,11 @@ def warnings(store, kpis: dict, turns: list[dict]) -> list[dict]:
         add('error_rate', 'danger', f"Error rate {kpis['error_rate']:.1%} is at or above {cfg.error_rate_warn:.1%}", kpis['error_rate'], cfg.error_rate_warn)
     if kpis['turns'] and kpis['fallback_rate'] >= cfg.fallback_rate_warn:
         add('fallback_rate', 'warning', f"Model fallback rate {kpis['fallback_rate']:.1%} is at or above {cfg.fallback_rate_warn:.1%}", kpis['fallback_rate'], cfg.fallback_rate_warn)
+    for entry in models or []:
+        if entry['calls'] >= cfg.model_error_min_calls and entry['errors'] / entry['calls'] >= cfg.model_error_rate_warn:
+            add('model_error_rate', 'danger', f"{entry['model']} failed {entry['errors']} of {entry['calls']} calls ({entry['errors'] / entry['calls']:.1%}), at or above {cfg.model_error_rate_warn:.1%}", round(entry['errors'] / entry['calls'], 4), cfg.model_error_rate_warn)
+    if kpis['turns'] and kpis.get('avg_tokens_in', 0) >= cfg.avg_input_tokens_warn:
+        add('avg_input_tokens', 'warning', f"Average input tokens per turn is {kpis['avg_tokens_in']}, at or above {cfg.avg_input_tokens_warn}", kpis['avg_tokens_in'], cfg.avg_input_tokens_warn)
     slow = sum(r['duration_ms'] > cfg.slow_turn_ms for r in turns)
     if slow:
         add('slow_turns', 'warning', f'{slow} turn(s) took longer than {cfg.slow_turn_ms} ms', slow, cfg.slow_turn_ms)
@@ -285,19 +354,81 @@ def trace_row(row: dict) -> dict:
             'duration_ms': row['duration_ms'], 'status': row['status'], 'path': row.get('path'), 'auth_state': row.get('auth_state'), 'models_used': row.get('models_used', []),
             'fallback_used': row.get('fallback_used', False), 'tokens_in': row.get('tokens_in', 0), 'tokens_out': row.get('tokens_out', 0), 'cost_usd_est': row.get('cost_usd_est', 0),
             'shadow_cost_usd': row.get('shadow_cost_usd', 0), 'tool_calls': row.get('tool_calls', 0), 'limits_hit': row.get('limits_hit', []), 'error_summary': row.get('error_summary'),
-            'http_status': row.get('http_status'), 'docs': row.get('docs', []), 'user_message': (row.get('user_message') or '')[:160] or None, 'seeded': bool(row.get('seeded'))}
+            'http_status': row.get('http_status'), 'docs': row.get('docs', []), 'user_message': (row.get('user_message') or '')[:160] or None, 'seeded': bool(row.get('seeded')),
+            'outcome': row.get('outcome'), 'intent': row.get('intent'), 'route': row.get('route'), 'reasons': reason_entries(row.get('reason_codes')), 'status_reason': row.get('status_reason', [])}
 
 
 def traces(store, f: Filters) -> dict:
     """{meta, items: [trace_row], next_cursor}. trace_row: trace_id, kind, session_id, turn_index, started_at, duration_ms,
     status, path, auth_state, models_used, fallback_used, tokens_in/out, cost_usd_est, shadow_cost_usd, tool_calls,
-    limits_hit, error_summary, http_status, docs, user_message (first 160 chars, null when content is off)."""
+    limits_hit, error_summary, http_status, docs, user_message (first 160 chars, null when content is off), outcome, intent, route,
+    reasons [{code, sentence, severity}], status_reason (uploads). Filters outcome, intent and reason (a reason code) narrow the list. catalog: {outcomes, intents, reasons [{code, sentence}]} for the filter menus."""
     q = Query(store, f)
-    return q.page('obs_traces', q.trace_filter(), 'trace_id', trace_row, projection=LIGHT_TRACE)
+    page = q.page('obs_traces', q.trace_filter(), 'trace_id', trace_row, projection=LIGHT_TRACE)
+    cfg = get_settings().reasons
+    # The filter lists, so the page can offer every outcome, intent and reason even when the current filter matches nothing.
+    page['catalog'] = {'outcomes': list(cfg['outcomes']), 'intents': cfg['intents'], 'reasons': [{'code': code, 'sentence': meta['sentence']} for code, meta in cfg['turn_reasons'].items()]}
+    return page
+
+
+def why(trace: dict, spans: list[dict]) -> dict:
+    """The Why panel: the outcome in words and every reason with the span that caused it. {outcome, outcome_sentence, intent, items: [{code, sentence, severity, span_id, span_name, detail?, where?, retryable?}]}"""
+    cfg = get_settings().reasons
+    names = {span['span_id']: span['name'] for span in spans}
+    items = []
+    for entry in trace.get('reasons') or []:
+        meta = cfg['turn_reasons'].get(entry['code'], {})
+        items.append({'code': entry['code'], 'sentence': meta.get('sentence', entry['code']), 'severity': meta.get('severity', 'info'), 'span_id': entry.get('span_id'), 'span_name': names.get(entry.get('span_id')), 'detail': entry.get('detail')})
+    for entry in trace.get('status_reason') or []:
+        page = re.match(r'page (\d+)', entry.get('where') or '')
+        span = next((s['span_id'] for s in spans if page and attrs(s).get('stage') == 'image' and str(attrs(s).get('page')) == page[1]), None)
+        items.append({'code': entry['code'], 'sentence': entry['message'], 'severity': entry['severity'], 'where': entry.get('where'), 'retryable': entry.get('retryable'), 'span_id': span, 'span_name': names.get(span)})
+    if trace.get('status') == 'error' and trace.get('error_summary') and not any(item['severity'] == 'danger' for item in items):
+        failed = next((s for s in spans if s['status'] == 'error'), None)
+        items.append({'code': 'error', 'sentence': trace['error_summary'], 'severity': 'danger', 'span_id': failed['span_id'] if failed else None, 'span_name': failed['name'] if failed else None})
+    outcome = trace.get('outcome')
+    return {'outcome': outcome, 'outcome_sentence': cfg['outcomes'].get(outcome), 'intent': trace.get('intent'), 'items': items}
+
+
+def markers(trace: dict, spans: list[dict]) -> list[dict]:
+    """Waterfall markers [{span_id, kind, label?, detail?}], read from what each span stored: retry, fallback, 429, cooldown, step limit, token budget, number-check failure, decline."""
+    found, seen = [], set()
+
+    def add(span_id, kind, **extra):
+        if span_id and (span_id, kind) not in seen:
+            seen.add((span_id, kind))
+            found.append({'span_id': span_id, 'kind': kind, **extra})
+
+    for span in spans:
+        a = attrs(span)
+        if span['type'] in {'llm', 'llm_attempt'} and (a.get('http_status') == 429 or (span.get('error') or {}).get('type') == 'HTTP 429'):
+            add(span['span_id'], '429')
+        if span['type'] == 'llm' and a.get('fallback_from'):
+            add(span['span_id'], 'fallback', detail=obs.bare_model(str(a['fallback_from'])))
+        if (a.get('attempt') or 1) > 1 or a.get('retried_for'):
+            add(span['span_id'], 'retry')
+        if span['type'] == 'cooldown':
+            add(span['span_id'], 'cooldown', detail=f"{a.get('seconds')} s")
+        if span['type'] == 'verify' and (a.get('number_check') is False or a.get('citation_check') is False):
+            add(span['span_id'], 'number_check', detail=', '.join(a.get('failed_numbers') or []) or None)
+    last_model = next((s['span_id'] for s in reversed(spans) if s['type'] == 'llm'), None)
+    limits = trace.get('limits_hit') or []
+    if 'agent.max_steps' in limits:
+        add(last_model, 'step_limit')
+    if any(name in limits for name in ('agent.turn_input_token_budget', 'agent.prompt_token_budget')):
+        add(last_model, 'token_budget')
+    for entry in trace.get('reasons') or []:
+        if entry['code'] in {'malformed_tool_call', 'request_too_large'}:
+            add(entry.get('span_id'), 'retry')
+        if entry['code'] in {'no_match', 'limit_reached', 'token_budget', 'unsupported_request', 'forbidden_request', 'number_check_failed', 'citation_check_failed', 'model_failed'} and trace.get('outcome') in DECLINED | {'error'}:
+            add(entry.get('span_id') or (spans[-1]['span_id'] if spans else None), 'decline')
+    return found
 
 
 def trace_detail(store, trace_id: str) -> dict | None:
-    """{trace, conversation, spans, events, tools_shown, limits}
+    """{trace, why, markers, conversation, spans, events, tools_shown, limits}
+
+    why: the Why panel (see why()). markers: waterfall markers (see markers()).
 
     trace: the stored row. conversation: [{role, text}]. spans: waterfall rows ordered by start with
     offset_ms (from trace start), depth, plus the stored input/output/attrs/error. events: the Log tab lines.
@@ -318,6 +449,7 @@ def trace_detail(store, trace_id: str) -> dict | None:
     return {
         'trace': trace_out,
         'conversation': [{'role': role, 'text': trace.get(key)} for role, key in (('user', 'user_message'), ('assistant', 'assistant_message')) if trace.get(key) is not None],
+        'why': why(trace, spans), 'markers': markers(trace, spans),
         'spans': spans, 'events': [{**event, 'at': iso(event['at'])} for event in events],
         'tools_shown': {'names': trace.get('tools_visible', []), 'reason': trace.get('tools_visible_reason'), 'hidden': sorted(set(get_settings().conversation['tools']) - set(trace.get('tools_visible', [])))},
         'limits': {'reasoning_steps': {'used': trace.get('reasoning_steps', 0), 'limit': agent['max_steps']}, 'tool_calls': {'used': trace.get('tool_calls', 0), 'limit': agent['max_tool_calls']}},
@@ -377,6 +509,34 @@ def session_detail(store, session_id: str) -> dict | None:
 
 # ---------------------------------------------------------------- LLM and models
 
+def cooldowns(q: Query) -> list[dict]:
+    return [{'trace_id': r['trace_id'], 'span_id': r['span_id'], 'at': iso(r['started_at']), 'model': obs.bare_model(str(attrs(r).get('model') or '')), 'seconds': attrs(r).get('seconds'), 'status': attrs(r).get('http_status'), 'why': attrs(r).get('why'), 'seeded': bool(r.get('seeded'))}
+            for r in q.spans(['cooldown'])[:100]]
+
+
+COMPONENTS = ('system', 'tool_schemas', 'history', 'tool_results', 'user_message')
+
+
+def token_components(spans: list[dict]) -> list[dict]:
+    totals: dict[str, dict] = {}
+    for span in spans:
+        parts = attrs(span).get('prompt_tokens')
+        if isinstance(parts, dict) and attrs(span).get('role') in {None, 'agent', 'answer'}:
+            entry = totals.setdefault(obs.bare_model(str(attrs(span).get('model') or 'unknown')), {'calls': 0, **{name: 0 for name in COMPONENTS}})
+            entry['calls'] += 1
+            for name in COMPONENTS:
+                entry[name] += parts.get(name, 0)
+    return [{'model': model, 'calls': entry['calls'], **{name: round(entry[name] / entry['calls']) for name in COMPONENTS}} for model, entry in sorted(totals.items())]
+
+
+def tokens_by_path(turns: list[dict]) -> list[dict]:
+    groups: dict[str, list[int]] = {name: [] for name in get_settings().reasons['routes']}
+    for row in turns:
+        route = row.get('route') or ('code_only' if row.get('path') in CODE_ONLY_PATHS else 'agent')
+        groups.setdefault(route, []).append(row['tokens_in'])
+    return [{'path': name, 'turns': len(values), 'avg_tokens_in': round(sum(values) / len(values)) if values else 0} for name, values in groups.items()]
+
+
 def llm(store, f: Filters) -> dict:
     """{meta, models, fallback_matrix, fallback_chains, context, quota_headroom, tokens}
 
@@ -384,10 +544,13 @@ def llm(store, f: Filters) -> dict:
     finish_reasons {reason: n}, errors_by_type {type: n}, cost_usd_est, shadow_cost_usd, estimated_calls, reported_calls}.
     fallback_matrix: [{from, to, count}]. fallback_chains: [{trace_id, tried: [{model, status, error}], answered_by}] for traces with more than one model tried.
     context: [{model, avg_used, window, avg_pct}]. quota_headroom: today's budgets plus the lowest quota_remaining seen per kind.
-    tokens: {estimated: {calls, tokens}, reported: {calls, tokens}}.
+    tokens: {estimated: {calls, tokens}, reported: {calls, tokens}}. Each model also has causes {plain cause: count} (config/reasons.yaml error_causes).
+    cooldowns: [{trace_id, span_id, at, model, seconds, status, why}] newest first. token_components: per model the average input tokens per call by
+    system, tool_schemas, history, tool_results, user_message (estimated from the stored prompt breakdown). tokens_by_path: [{path, turns, avg_tokens_in}] for code_only, knowledge, agent, upload.
     """
     q = Query(store, f)
     spans = q.spans(MODEL_SPANS)
+    causes_config = get_settings().reasons['error_causes']
     by_model: dict[str, list[dict]] = {}
     for span in spans:
         by_model.setdefault(obs.bare_model(str(attrs(span).get('model') or 'unknown')), []).append(span)
@@ -403,11 +566,15 @@ def llm(store, f: Filters) -> dict:
             kind = (r.get('error') or {}).get('type') or 'unknown'
             by_type[kind] = by_type.get(kind, 0) + 1
         estimated = [r for r in rows if attrs(r).get('estimated')]
+        causes: dict[str, int] = {}
+        for kind, count in by_type.items():
+            label = causes_config.get(kind) or causes_config['other']
+            causes[label] = causes.get(label, 0) + count
         models.append({'model': model, 'calls': len(rows), 'errors': len(errors), 'error_rate': rate(len(errors), len(rows)),
                        'tokens_in': sum(attrs(r).get('tokens_in', 0) for r in rows), 'tokens_out': sum(attrs(r).get('tokens_out', 0) for r in rows),
                        'latency_ms': pcts([r['duration_ms'] for r in rows]), 'finish_reasons': reasons, 'errors_by_type': by_type,
                        'cost_usd_est': round(sum(attrs(r).get('cost_usd', 0) for r in rows), 6), 'shadow_cost_usd': round(sum(attrs(r).get('shadow_cost_usd', 0) for r in rows), 6),
-                       'estimated_calls': len(estimated), 'reported_calls': len(rows) - len(estimated)})
+                       'estimated_calls': len(estimated), 'reported_calls': len(rows) - len(estimated), 'causes': causes})
         used = [attrs(r) for r in rows if attrs(r).get('context_window')]
         if used:
             average = sum(a['context_used'] for a in used) / len(used)
@@ -419,7 +586,7 @@ def llm(store, f: Filters) -> dict:
                 matrix[key] = matrix.get(key, 0) + 1
     by_trace: dict[str, list[dict]] = {}
     for span in spans:
-        if attrs(span).get('role') in {'agent', None}:
+        if attrs(span).get('role') in {'agent', 'answer', None}:
             by_trace.setdefault(span['trace_id'], []).append(span)
     chains = []
     for trace_id, rows in by_trace.items():
@@ -434,7 +601,7 @@ def llm(store, f: Filters) -> dict:
     headroom = [{**row, 'lowest_remaining_seen': lowest.get(row['kind']), 'warn_pct': q.cfg.quota_warn_pct} for row in quota_rows(store)]
     est = [attrs(r) for r in spans if attrs(r).get('estimated')]
     rep = [attrs(r) for r in spans if not attrs(r).get('estimated') and 'tokens_in' in attrs(r)]
-    return {'meta': q.meta(), 'models': models, 'fallback_matrix': [{'from': a, 'to': b, 'count': n} for (a, b), n in sorted(matrix.items(), key=lambda item: -item[1])],
+    return {'meta': q.meta(), 'models': models, 'cooldowns': cooldowns(q), 'token_components': token_components(spans), 'tokens_by_path': tokens_by_path(q.traces(kind='turn')), 'fallback_matrix': [{'from': a, 'to': b, 'count': n} for (a, b), n in sorted(matrix.items(), key=lambda item: -item[1])],
             'fallback_chains': chains[:50], 'context': context, 'quota_headroom': headroom,
             'tokens': {'estimated': {'calls': len(est), 'tokens': sum(a['tokens_in'] + a['tokens_out'] for a in est)}, 'reported': {'calls': len(rep), 'tokens': sum(a['tokens_in'] + a['tokens_out'] for a in rep)}}}
 
@@ -532,7 +699,7 @@ def rag(store, f: Filters) -> dict:
 def ingestion(store, f: Filters) -> dict:
     """{meta, jobs, stage_timings, failures, stuck, uploads}
 
-    jobs: [{trace_id, session_id, doc_id, filename, started_at, duration_ms, status, error_summary, stages [{stage, name, duration_ms, status}],
+    jobs: [{trace_id, session_id, doc_id, filename, started_at, duration_ms, status, error_summary, status_reason [{code, where, message, severity, retryable}], retryable, retried (earlier runs of the same file), stages [{stage, name, duration_ms, status}],
     counts {chunks, pages, images, ...}, embed_tokens}] newest first (max 100). stage_timings: [{stage, duration_ms {p50,p95,p99,count}, errors}].
     failures: the jobs whose status is error. stuck: documents whose job is unfinished and older than stuck_job_minutes.
     uploads: {accepted, rejected} counted from stored UPLOAD events.
@@ -548,6 +715,7 @@ def ingestion(store, f: Filters) -> dict:
     by_trace: dict[str, list[dict]] = {}
     for span in stages:
         by_trace.setdefault(span['trace_id'], []).append(span)
+    doc_runs = Counter((row.get('docs') or [None])[0] for row in traces if row.get('docs'))
     jobs = []
     for row in traces[:100]:
         group = sorted(by_trace.get(row['trace_id'], []), key=lambda s: s['started_at'])
@@ -556,7 +724,10 @@ def ingestion(store, f: Filters) -> dict:
             for key in ('chunks', 'pages', 'images', 'sections', 'tables'):
                 if isinstance(attrs(span).get(key), int):
                     counts[key] = max(counts.get(key, 0), attrs(span)[key])
-        jobs.append({'trace_id': row['trace_id'], 'session_id': row.get('session_id'), 'doc_id': (row.get('docs') or [None])[0], 'filename': (row.get('filenames') or [None])[0], 'kind': row['kind'], 'seeded': bool(row.get('seeded')),
+        doc = (row.get('docs') or [None])[0]
+        reasons = row.get('status_reason') or []
+        jobs.append({'trace_id': row['trace_id'], 'session_id': row.get('session_id'), 'doc_id': doc, 'filename': (row.get('filenames') or [None])[0], 'kind': row['kind'], 'seeded': bool(row.get('seeded')),
+                     'status_reason': reasons, 'retryable': any(entry.get('retryable') for entry in reasons), 'retried': max(0, doc_runs.get(doc, 1) - 1) if doc else 0,
                      'started_at': iso(row['started_at']), 'duration_ms': row['duration_ms'], 'status': row['status'], 'error_summary': row.get('error_summary'),
                      'stages': [{'stage': attrs(s).get('stage'), 'name': s['name'], 'duration_ms': s['duration_ms'], 'status': s['status']} for s in group], 'counts': counts, 'embed_tokens': tokens.get(row['trace_id'], 0)})
     names: dict[str, list[dict]] = {}

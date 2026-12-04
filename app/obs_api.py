@@ -39,12 +39,15 @@ def common_filters(
     model: str | None = None,
     tool: str | None = None,
     status: Annotated[str | None, Query(pattern='^(ok|error|partial)$')] = None,
+    outcome: str | None = None,
+    intent: str | None = None,
+    reason: str | None = None,
     limit: Annotated[int | None, Query(ge=1)] = None,
     cursor: str | None = None,
 ) -> Filters:
-    """The shared filters: from/to (ISO 8601, default = last observability.default_time_range), session_id, model, tool, status, limit, cursor."""
+    """The shared filters: from/to (ISO 8601, default = last observability.default_time_range), session_id, model, tool, status, outcome, intent, reason (a reason code), limit, cursor."""
     try:
-        return obs_queries.default_filters(start=_utc(from_), end=_utc(to), session_id=session_id, model=model, tool=tool, status=status, limit=limit, cursor=cursor)
+        return obs_queries.default_filters(start=_utc(from_), end=_utc(to), session_id=session_id, model=model, tool=tool, status=status, outcome=outcome, intent=intent, reason=reason, limit=limit, cursor=cursor)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 

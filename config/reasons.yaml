@@ -1,0 +1,75 @@
+# Why a turn or an upload ended the way it did, in plain English. The codes are set in code at the point of decision
+# (app/reasons.py note() and upload_reason()); this file only explains them. An unknown code is logged as a warning.
+
+outcomes:
+  answered: "A model composed the answer."
+  code_only: "Code answered with no model call (a template, a table from your file, an option question or a tool run in code)."
+  declined: "The assistant declined to answer and offered a person."
+  handoff: "The customer was passed to a person."
+  unsupported: "The request is something the assistant cannot do in chat."
+  error: "The turn failed."
+
+intents: [balance, card, statement, cheque_flow, debit_card_flow, knowledge, upload_show, upload_question, app_help, rate, emi, unsupported, greeting, other]
+
+# Where a turn was answered, for the average input tokens by path.
+routes: [code_only, knowledge, agent, upload]
+
+turn_reasons:
+  no_match: {severity: warning, sentence: "Nothing in the bank's documents (or in your file) was relevant enough, so the assistant declined instead of guessing."}
+  number_check_failed: {severity: warning, sentence: "A number in the drafted answer was not found in the sources, so the answer was repaired or the source text was shown instead."}
+  citation_check_failed: {severity: warning, sentence: "The drafted answer did not cite its source correctly, so the source text was shown instead."}
+  limit_reached: {severity: warning, sentence: "The turn used all of its allowed model steps or tool calls without reaching an answer."}
+  token_budget: {severity: warning, sentence: "The next model step would have gone over the input-token budget for one turn, so the turn stopped."}
+  rate_limited: {severity: warning, sentence: "A model answered HTTP 429 (rate limit) and was put on cooldown."}
+  model_fallback: {severity: warning, sentence: "The first model could not answer, so another model in the chain was used."}
+  circuit_open: {severity: warning, sentence: "A model was skipped because it was cooling down after failures."}
+  no_headroom: {severity: info, sentence: "A model was skipped before sending because it had no requests or tokens left for this minute."}
+  malformed_tool_call: {severity: warning, sentence: "A model sent a malformed tool call (HTTP 400), so it was asked once to correct it."}
+  request_too_large: {severity: warning, sentence: "The request was too large for the model (HTTP 413), so it was retried once with less context."}
+  attempts_exhausted: {severity: danger, sentence: "Every allowed model attempt for this turn failed."}
+  model_failed: {severity: danger, sentence: "Every configured model failed, so the customer was asked to try again."}
+  tool_error: {severity: warning, sentence: "A tool failed or refused, so the customer got a plain-words message instead of its output."}
+  auth_required: {severity: info, sentence: "The request needs a verified login, so the customer was asked to log in first."}
+  guard_phrase: {severity: info, sentence: "Internal wording was removed from the reply before it was shown."}
+  upload_not_ready: {severity: info, sentence: "The customer's file was still being read."}
+  upload_ambiguous: {severity: info, sentence: "Several files were uploaded, so the assistant asked which one was meant."}
+  unsupported_request: {severity: info, sentence: "The request asks for something the assistant cannot do in chat (for example a limit change), so it was declined with an offer of a person."}
+  forbidden_request: {severity: info, sentence: "The message asked for private instructions or card data, so it was refused."}
+  message_rejected: {severity: info, sentence: "The message was empty or longer than the allowed length."}
+  upload_limit: {severity: info, sentence: "More files were attached to one message than the chat allows."}
+  handoff_requested: {severity: info, sentence: "The customer asked for a person or the situation needed one (for example a lost card)."}
+
+# The runner's configured decline keys and the reason each one means.
+decline_codes: {not_found: no_match, not_found_own: no_match, unverified_number: number_check_failed, limit_reached: limit_reached}
+# Reply reasons that are failures rather than answers or declines.
+error_replies: [retry_later, invalid_argument, upstream_error, rate_limited]
+
+# One upload or document problem: message, how serious, and whether trying again can fix it. {where} is a page or a field.
+upload_reasons:
+  vlm_rate_limited: {severity: warning, retryable: true, message: "The image reader was rate limited, so this image was not read yet. It is tried again automatically; Retry tries now."}
+  vlm_quota_exhausted: {severity: warning, retryable: true, message: "Today's image-reading budget is used up. Retry later; the other pages are unaffected."}
+  vlm_timeout: {severity: warning, retryable: true, message: "The image reader took too long to answer. Retry tries again."}
+  vlm_error: {severity: warning, retryable: true, message: "The image reader failed. Retry tries again."}
+  vlm_bad_json: {severity: warning, retryable: true, message: "The image reader's answer could not be understood. Retry asks again."}
+  image_too_large: {severity: danger, retryable: false, message: "The image is too large to read. Send a smaller or cropped copy."}
+  ocr_low_confidence: {severity: info, retryable: false, message: "The text in this image was hard to read, so some words may be wrong."}
+  numeric_disagreement: {severity: warning, retryable: false, message: "Two readings of a number disagree, so please confirm it before relying on it."}
+  truncated_table: {severity: warning, retryable: false, message: "The table looks cut off, so some rows may be missing."}
+  unreadable_image: {severity: danger, retryable: false, message: "The image could not be read reliably. Send a clearer copy."}
+  page_unreadable: {severity: warning, retryable: false, message: "This page is only a picture and could not be read, so its text is missing."}
+  vlm_page_limit: {severity: warning, retryable: false, message: "The image-reading limit for this file or chat was reached, so this image was only read locally."}
+  page_limit: {severity: warning, retryable: false, message: "Only the first pages were read because of the upload page limit."}
+  chunk_limit: {severity: warning, retryable: false, message: "Only part of the file fits the chat's upload allowance, so the rest was left out."}
+  embed_quota_exhausted: {severity: warning, retryable: true, message: "The file is waiting for the search-index budget. It continues automatically."}
+  parse_error: {severity: danger, retryable: false, message: "The file could not be opened. It may be damaged or password protected."}
+
+# Review flags the image cascade raises, and the upload reason each one means.
+flag_codes: {truncated: truncated_table, numeric_disagreement: numeric_disagreement, field_mismatch: numeric_disagreement, total_disagreement: numeric_disagreement, unreadable_image: unreadable_image, vlm_page_limit: vlm_page_limit}
+
+# Plain causes behind a provider error type on the LLM page.
+error_causes:
+  "HTTP 429": "Rate limited"
+  "HTTP 400": "Malformed tool call or bad request"
+  "HTTP 413": "Request too large"
+  ReadTimeout: "Timed out"
+  other: "Other failure"

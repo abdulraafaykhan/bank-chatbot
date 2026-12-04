@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import obs
 from app.config import get_settings
 from app.db import close_db, collection
+from app.reasons import upload_reason
 
 NAMES = ('obs_traces', 'obs_spans', 'obs_events', 'obs_sessions', 'obs_config_snapshots')
 DOCS = [('doc_savings_faq', 'Savings account FAQ'), ('doc_fees', 'Fees and charges'), ('doc_rates', 'Rate card'), ('doc_loans', 'Loan eligibility'), ('doc_cards', 'Card and cheque policy')]
@@ -26,9 +27,13 @@ FAQ = [
     ('What are the age limits for a home loan applicant?', 'Applicants must be between 21 and 65 years old [1].'),
 ]
 RATES = [('What is the fixed deposit rate for 12 months for a general customer?', 'The 12-month fixed deposit rate for general customers is 7.10%, effective 2026-10-01 [1].', 'fixed_deposit', 12)]
-ANON = ['greeting', 'faq', 'rate', 'upload_question', 'faq', 'emi', 'faq']
+ANON = ['greeting', 'faq', 'rate', 'upload_question', 'upload_show', 'faq', 'emi', 'faq']
 AUTHED = ['greeting', 'faq', 'auth_start', 'otp', 'balance', 'statement', 'chequebook_pages', 'chequebook_delivery', 'chequebook_address', 'chequebook_confirm']
-SPECIAL = ['fallback', 'fallback', 'fallback', 'error', 'slow', 'slow', 'repair', 'limit', 'escalate']
+SPECIAL = ['fallback', 'fallback', 'fallback', 'error', 'slow', 'slow', 'repair', 'limit', 'escalate', 'nomatch', 'numfail', 'unsupported']
+# Sessions that always get these, so every decline reason has rows however the random picks fall.
+FORCED = {1: ['nomatch', 'unsupported', 'fallback'], 2: ['numfail', 'nomatch', 'fallback', 'error'], 4: ['limit', 'nomatch', 'fallback', 'error']}
+# Upload problems the demo cycles through; the first entry is a clean upload.
+UPLOAD_CASES = [[], ['vlm_bad_json'], ['numeric_disagreement', 'truncated_table'], ['vlm_rate_limited'], ['page_unreadable'], ['vlm_page_limit'], ['vlm_timeout', 'ocr_low_confidence']]
 START_AT = datetime.now(timezone.utc) - timedelta(days=7)
 OCR_TEXT = 'Tenure General Senior\n12 months 7.10% 7.60%\n24 months 7.25% 7.75%\n36 months 7.30% 7.80%'
 # Per-field table of one comparison: a settled difference (re-read) when the two agree, an unsettled one when they do not.
@@ -49,7 +54,8 @@ class Trace:
         self.doc = {'trace_id': f'r-{uuid4().hex[:4]}-{uuid4().hex[:8]}', 'kind': kind, 'session_id': session_id, 'turn_index': turn_index, 'started_at': started,
                     'user_message': user, 'assistant_message': reply, 'path': None, 'auth_state': 'ANONYMOUS', 'fallback_used': False, 'reasoning_steps': 0,
                     'limits_hit': [], 'tools_visible': [], 'tools_visible_reason': None, 'citations': None, 'number_check': None, 'flow': None, 'feedback': None,
-                    'error_summary': None, 'http_status': 200, 'docs': [], 'filenames': [], 'config_snapshot_id': snapshot, 'seeded': True}
+                    'error_summary': None, 'http_status': 200, 'docs': [], 'filenames': [], 'config_snapshot_id': snapshot, 'seeded': True,
+                    'outcome': None, 'intent': None, 'route': None, 'reason_codes': [], 'reasons': [], 'status_reason': []}
         self.doc['request_id'] = self.doc['trace_id'][:6]
 
     def add(self, type, name, area, ms=0.0, *, status='ok', error=None, input=None, output=None, **attrs):
@@ -59,6 +65,14 @@ class Trace:
         self.spans.append(span)
         self.t += ms
         return span
+
+    def decide(self, outcome, intent, route, *reasons):
+        """What the router sets at the decision point: outcome, intent, route and (code, span) reasons."""
+        self.doc.update(outcome=outcome, intent=intent, route=route)
+        for code, span in reasons:
+            self.doc['reasons'].append({'code': code, 'span_id': span['span_id'] if span else None})
+            if code not in self.doc['reason_codes']:
+                self.doc['reason_codes'].append(code)
 
     @contextmanager
     def group(self, type, name, area, **attrs):
@@ -76,16 +90,25 @@ class Trace:
 
     def llm(self, model, tin, tout, ms, *, role='agent', status='ok', error=None, fallback_from=None, estimated=False, finish='stop', attempt=1):
         paid, shadow = obs.cost(model, tin, tout)
+        # Prompt breakdown (estimated): the agent carries tool schemas, a toolless answer call carries the passages in its user message.
+        agent = role == 'agent'
+        tools = round(tin * 0.38) if agent else 0
+        system = round(tin * (0.27 if agent else 0.2))
+        history = round(tin * 0.06)
+        results = round(tin * (0.2 if finish == 'stop' else 0.0)) if agent else 0
+        parts = {'system': system, 'tool_schemas': tools, 'history': history, 'tool_results': results, 'user_message': max(0, tin - system - tools - history - results), 'estimated': True}
+        parts['total'] = tin
         entry = obs.price(model)
         attrs = {'provider': 'gemini' if 'gemini' in model else 'groq', 'model': model, 'role': role, 'tokens_in': tin, 'tokens_out': tout, 'estimated': estimated, 'cached': False,
                  'cost_usd': paid, 'shadow_cost_usd': shadow, 'finish_reason': finish, 'attempt': attempt, 'context_used': tin, 'context_window': entry.context_window if entry else 0,
-                 'quota_remaining': self.rng.randint(300, 950)}
+                 'quota_remaining': self.rng.randint(300, 950), 'prompt_tokens': parts}
         if fallback_from:
             attrs['fallback_from'] = fallback_from
         with self.group('llm', 'provider request', 'LLM', **attrs) as span:
             self.add('llm_attempt', 'native request', 'LLM', ms * 0.97, status=status, error=error, model=model, attempt=attempt, http_status=200 if status == 'ok' else 429)
             span['status'], span['error'] = status, error
             self.t += ms * 0.03
+        return span
 
     def finish(self, cfg):
         spans = self.spans
@@ -100,12 +123,16 @@ class Trace:
                         models_used=list(dict.fromkeys(span['attrs']['model'] for span in used if span['type'] in {'llm', 'vlm'})))
         if self.doc['error_summary'] or self.doc['http_status'] >= 500:
             self.doc['status'] = 'error'
-        elif errors or self.doc['fallback_used'] or self.doc['limits_hit']:
+        elif errors or self.doc['fallback_used'] or self.doc['limits_hit'] or self.doc['status_reason'] or self.doc['outcome'] in {'declined', 'unsupported'}:
             self.doc['status'] = 'partial'
         else:
             self.doc['status'] = 'ok'
         if self.doc['kind'] == 'turn' and not self.doc['path']:
             self.doc['path'] = 'llm' if agent else 'code_only'
+        if self.doc['kind'] == 'turn' and self.doc['outcome'] is None:
+            self.doc['outcome'] = 'error' if self.doc['status'] == 'error' else 'answered'
+        if self.doc['kind'] == 'turn' and self.doc['route'] is None:
+            self.doc['route'] = 'agent' if agent else 'code_only'
         events = []
         for span in spans:
             events.append({'trace_id': self.doc['trace_id'], 'span_id': span['span_id'], 'at': span['started_at'] + timedelta(milliseconds=span['duration_ms']), 'level': 'ERROR' if span['status'] == 'error' else 'INFO',
@@ -118,6 +145,7 @@ class Seeder:
         self.rng, self.cfg = random.Random(seed), get_settings()
         self.chain = [self.cfg.models.agent, *self.cfg.models.agent_fallbacks]
         self.traces, self.spans, self.events, self.sessions = [], [], [], []
+        self.uploads = 0
         self.snapshots = ['cfg_seed_old', 'cfg_seed_new']
 
     def snapshot_for(self, when):
@@ -181,6 +209,51 @@ class Seeder:
                 t.t += rng.uniform(1, 8)
             t.db('audit_log', 'upsert', 22)
 
+    def tool_span(self, t, name):
+        """Run tool() and return its span, so a reason can point at it."""
+        first = len(t.spans)
+        self.tool(t, name)
+        return t.spans[first]
+
+    def knowledge_turn(self, t, authed, *, fail_first=False, nomatch=False, numfail=False, error=False, slow=False):
+        """Retrieval in code, then one model call with no tools; the shape of the rag_first path."""
+        rng = self.rng
+        t.doc.update(tools_visible=self.tools(authed), tools_visible_reason=f"auth={'VERIFIED' if authed else 'ANONYMOUS'}; flow=none; uploads=no", auth_state='VERIFIED' if authed else 'ANONYMOUS')
+        question, answer = rng.choice(FAQ)
+        reasons, outcome = [], 'answered'
+        with t.group('turn', 'chat turn', 'API'):
+            search = self.tool_span(t, 'search_bank_knowledge')
+            if nomatch:
+                retrieval = next(span for span in t.spans if span['type'] == 'retrieval' and span['parent_id'] == search['span_id'])
+                retrieval['attrs'].update(no_good_match=True, best_score=0.41, min_score=0.83)
+                reasons, outcome = [('no_match', retrieval)], 'declined'
+            else:
+                with t.group('agent', 'answer call', 'AGENT'):
+                    model, fallback = self.chain[0], None
+                    if error:
+                        for name in self.chain:
+                            t.llm(name, 0, 0, rng.uniform(25000, 26000), status='error', error={'type': 'ReadTimeout', 'message': 'provider timed out'}, role='answer')
+                        cooling = t.add('cooldown', 'model cooldown', 'LLM', 0.4, model=self.chain[0], http_status=429, seconds=60.0, why='rate limited')
+                        reasons, outcome = [('rate_limited', cooling), ('model_failed', None)], 'error'
+                        t.doc.update(fallback_used=True, error_summary='every configured agent model failed')
+                    else:
+                        if fail_first:
+                            failed = t.llm(self.chain[0], 0, 0, rng.uniform(300, 900), status='error', error={'type': 'HTTP 429', 'message': 'rate limit reached; try again in 41s'}, role='answer')
+                            cooling = t.add('cooldown', 'model cooldown', 'LLM', 0.4, model=self.chain[0], http_status=429, seconds=41.0, why='rate limited')
+                            model, fallback = self.chain[1], self.chain[0]
+                            t.doc.update(fallback_used=True)
+                            reasons = [('rate_limited', cooling), ('model_fallback', failed)]
+                        t.llm(model, rng.randint(550, 1300), rng.randint(40, 140), rng.uniform(500, 1400) + (rng.uniform(9000, 14000) if slow else 0), role='answer', fallback_from=fallback)
+                        t.doc['reasoning_steps'] = 1
+                verdict = t.add('verify', 'number check', 'VERIFY', 0.4, number_check=not numfail, citation_check=True, repaired=numfail, **({'failed_numbers': ['99.9 percent']} if numfail else {}))
+                if numfail:
+                    reasons, outcome = [('number_check_failed', verdict)], 'declined'
+        reply = self.cfg.messages['answers']['not_found'] if nomatch else self.cfg.messages['answers']['retry_later'] if error else self.cfg.messages['answers']['unverified_number'] if numfail else answer
+        t.doc.update(user_message=question, assistant_message=reply, path='code_only' if nomatch else 'llm',
+                     citations=None if nomatch or error else {'used': 1, 'valid': 1, 'invalid': 0}, number_check=None if nomatch or error else {'passed': not numfail, 'repaired': numfail})
+        t.spans[0]['attrs']['masked_text'] = question
+        t.decide(outcome, 'knowledge', 'knowledge', *reasons)
+
     def turn(self, kind, session, when, authed, index):
         rng = self.rng
         sid = session['session_id']
@@ -191,61 +264,78 @@ class Seeder:
             self.prepass(t, 'hello')
             with t.group('turn', 'chat turn', 'API'):
                 t.add('code_only', 'code only reply', 'API', 0.5, handler='greeting')
+            t.decide('code_only', 'greeting', 'code_only')
         elif kind == 'escalate':
             t.doc.update(user_message='I lost my card', assistant_message="I've passed this to our team. Your reference is 7F3A.", path='llm')
             self.prepass(t, t.doc['user_message'])
             self.agent_turn(t, authed, ['escalate_to_human'])
+            tool = next(span for span in t.spans if span['name'] == 'escalate_to_human')
+            t.decide('handoff', 'other', 'agent', ('handoff_requested', tool))
             session['escalated'] = True
-        elif kind in {'faq', 'fallback', 'repair', 'slow', 'limit', 'error'}:
+        elif kind in {'faq', 'fallback', 'repair', 'slow', 'error', 'nomatch', 'numfail'}:
+            self.prepass(t, 'question')
+            self.knowledge_turn(t, authed, fail_first=kind == 'fallback', nomatch=kind == 'nomatch', numfail=kind == 'numfail', error=kind == 'error', slow=kind == 'slow')
+        elif kind == 'limit':
             question, answer = rng.choice(FAQ)
-            t.doc.update(user_message=question, assistant_message=answer, path='llm')
+            t.doc.update(user_message=question, assistant_message=self.cfg.messages['answers']['limit_reached'], path='llm')
             self.prepass(t, question)
-            if kind == 'error':
-                t.doc.update(assistant_message=self.cfg.messages['answers']['retry_later'], error_summary='every configured agent model failed')
-                with t.group('turn', 'chat turn', 'API'):
-                    with t.group('agent', 'agent turn', 'AGENT'):
-                        for model in self.chain:
-                            t.llm(model, 0, 0, rng.uniform(25000, 26000), status='error', error={'type': 'ReadTimeout', 'message': 'provider timed out'})
-                t.doc.update(fallback_used=True, tools_visible=self.tools(authed), tools_visible_reason=f"auth={t.doc['auth_state']}; flow=none; uploads=no")
-            else:
-                self.agent_turn(t, authed, ['search_bank_knowledge'], fail_first=kind == 'fallback', limit=kind == 'limit')
-                t.doc['citations'] = {'used': 1, 'valid': 1, 'invalid': 0}
-                if kind == 'slow':
-                    t.t += rng.uniform(9000, 14000)
-                    t.add('llm_attempt', 'rate limit wait', 'LLM', 0, retried_for='rate_limit', attempt=2)
-                if kind == 'repair':
-                    t.llm(self.chain[0], 900, 80, 700, role='repair')
-                    t.doc['number_check'] = {'passed': True, 'repaired': True}
+            self.agent_turn(t, authed, ['search_bank_knowledge'], limit=True)
+            last = [span for span in t.spans if span['type'] == 'llm'][-1]
+            t.doc['reasoning_steps'] = self.cfg.agent['max_steps']
+            t.doc['limits_hit'] = ['agent.max_tool_calls', 'agent.max_steps']
+            t.decide('declined', 'other', 'agent', ('limit_reached', last))
+        elif kind == 'unsupported':
+            t.doc.update(user_message='Please increase my card limit', assistant_message="I can't handle card limit changes in chat. Our team can help you with that.", path='code_only')
+            self.prepass(t, t.doc['user_message'])
+            with t.group('turn', 'chat turn', 'API'):
+                reply = t.add('code_only', 'code only reply', 'API', 0.5, handler='unsupported')
+            t.decide('unsupported', 'unsupported', 'code_only', ('unsupported_request', reply))
         elif kind in {'rate', 'emi'}:
             question, answer, *_ = RATES[0] if kind == 'rate' else ('What is the EMI for ₹5,00,000 at 9.5% for 60 months?', 'The EMI is ₹10,501.00 for 60 months.')
             t.doc.update(user_message=question, assistant_message=answer, path='llm')
             self.prepass(t, question)
             self.agent_turn(t, authed, ['lookup_rate' if kind == 'rate' else 'emi_calculator'])
             t.doc['citations'] = {'used': 1, 'valid': 1, 'invalid': 0} if kind == 'rate' else {'used': 0, 'valid': 0, 'invalid': 0}
+            t.decide('answered', kind, 'agent')
         elif kind == 'upload_question':
-            t.doc.update(user_message='From my attached image, what are the general and senior rates for 12 months?', assistant_message='Your file shows 6.50% general and 7.00% senior for 12 months [1].', path='llm')
+            t.doc.update(user_message='From my attached image, what are the general and senior rates for 12 months?', assistant_message='Your file shows 6.50% general and 7.00% senior for 12 months.', path='llm')
             self.prepass(t, t.doc['user_message'])
             self.agent_turn(t, authed, ['search_my_documents'])
-            t.doc['citations'] = {'used': 1, 'valid': 1, 'invalid': 0}
+            t.doc['citations'] = {'used': 0, 'valid': 0, 'invalid': 0}
+            t.decide('answered', 'upload_question', 'upload')
+        elif kind == 'upload_show':
+            t.doc.update(user_message='show me the info in this image in a table', assistant_message='Here is what I read in rates.png: | Field | Value |', path='code_only')
+            self.prepass(t, t.doc['user_message'])
+            with t.group('turn', 'chat turn', 'API'):
+                t.add('code_only', 'code only reply', 'API', 1.2, handler='upload_render')
+            t.decide('code_only', 'upload_show', 'code_only')
         elif kind in {'auth_start', 'otp'}:
             code = kind == 'otp'
             t.doc.update(user_message='[private code]' if code else 'Show my balance. Mobile 90****01, account ****0001.', path='otp',
                          assistant_message='Here is your balance: ₹57,600.00.' if code else "I've sent a 6-digit code to your registered mobile number. Enter it to continue. (Demo: any 6 digits work.)")
             self.prepass(t, None if code else t.doc['user_message'])
             with t.group('turn', 'chat turn', 'API'):
-                t.add('auth', 'verify otp' if code else 'start verification', 'AUTH', 18, step='otp_verify' if code else 'start', outcome='OK' if code else 'OTP_SENT')
+                step = t.add('auth', 'verify otp' if code else 'start verification', 'AUTH', 18, step='otp_verify' if code else 'start', outcome='OK' if code else 'OTP_SENT')
                 if code:
                     t.add('auth', 'replay held messages', 'AUTH', 0, step='replay', count=1)
                 t.add('code_only', 'code only reply', 'API', 0.5, handler='otp')
+            t.decide('code_only', 'other' if code else 'balance', 'code_only', *([] if code else [('auth_required', step)]))
             if code:
                 session['authed'] = True
                 t.doc['auth_state'] = 'VERIFIED'
             t.db('audit_log', 'upsert', 25)
         elif kind in {'balance', 'statement'}:
             question = 'Show my balance' if kind == 'balance' else 'Show my last 5 transactions'
-            t.doc.update(user_message=question, assistant_message='Balance: ₹57,600.00; account ****0001; status active.' if kind == 'balance' else 'Here are your last 5 transactions.', path='llm')
+            t.doc.update(user_message=question, assistant_message='Balance: ₹57,600.00; account ****0001; status active.' if kind == 'balance' else 'Here are your last 5 transactions.', path='llm' if kind == 'statement' else 'code_only')
             self.prepass(t, question)
-            self.agent_turn(t, True, ['get_balance' if kind == 'balance' else 'get_statement'])
+            if kind == 'balance':
+                t.doc.update(tools_visible=self.tools(True), tools_visible_reason='auth=VERIFIED; flow=none; uploads=no', auth_state='VERIFIED')
+                with t.group('turn', 'chat turn', 'API'):
+                    self.tool(t, 'get_balance')
+                t.decide('code_only', 'balance', 'code_only')
+            else:
+                self.agent_turn(t, True, ['get_statement'])
+                t.decide('answered', 'statement', 'agent')
         else:
             step = kind.split('_')[1]
             t.doc.update(user_message={'pages': 'I need a new chequebook', 'delivery': '40 pages', 'address': 'Emergency (within 1 week)', 'confirm': 'Confirm'}[step], path='button' if step != 'pages' else 'llm',
@@ -256,12 +346,14 @@ class Seeder:
             if step == 'pages':
                 self.agent_turn(t, True, ['chequebook_set_slots'], flow=True)
                 t.add(*flow_span, **flow_attrs)
+                t.decide('answered', 'cheque_flow', 'agent')
             else:
                 with t.group('turn', 'chat turn', 'API'):
                     t.add(*flow_span, **flow_attrs)
                     if step == 'address':
                         t.add('flow', 'flow summary', 'FLOW', 5, flow='chequebook', event='summary', outcome='OK')
                     t.add('code_only', 'code only reply', 'API', 0.5, handler='buttons')
+                t.decide('code_only', 'cheque_flow', 'code_only')
             t.doc['flow'] = {'name': 'chequebook', 'state_before': None if step == 'pages' else 'COLLECTING', 'state_after': None if step == 'confirm' else 'AWAITING_CONFIRM' if step == 'address' else 'COLLECTING'}
             if step == 'confirm':
                 session['flows'].append({'flow': 'chequebook', 'outcome': 'submitted'})
@@ -271,12 +363,16 @@ class Seeder:
         self.events += events
         session['traces'].append(t.doc)
 
-    def ingest(self, session, when):
+    def ingest(self, session, when, *, case=None, doc_id=None, filename=None):
         rng = self.rng
         t = self.new('ingest', session['session_id'], when)
-        doc_id = f'doc_{uuid4().hex[:12]}'
+        doc_id = doc_id or f'doc_{uuid4().hex[:12]}'
+        if case is None:
+            case = UPLOAD_CASES[self.uploads % len(UPLOAD_CASES)]
+            self.uploads += 1
         failed = rng.random() < 0.15
-        t.doc.update(docs=[doc_id], filenames=[rng.choice(['rates.png', 'statement.pdf', 'offer.pptx'])], auth_state='ANONYMOUS')
+        filename = filename or rng.choice(['rates.png', 'statement.pdf', 'offer.pptx'])
+        t.doc.update(docs=[doc_id], filenames=[filename], auth_state='ANONYMOUS')
         with t.group('ingest_stage', 'validate', 'INGEST', stage='validate', bytes=rng.randint(40000, 900000)):
             t.t += 12
         with t.group('ingest_stage', 'parse', 'INGEST', stage='parse', pages=3, pages_processed=3, elements=5, images=2):
@@ -296,8 +392,12 @@ class Seeder:
             t.t += rng.uniform(5, 40)
         with t.group('ingest_stage', 'embed', 'EMBED', stage='embed', count=12):
             t.add('embed', 'provider call', 'EMBED', rng.uniform(400, 1200), model=self.cfg.models.embed, tokens_in=rng.randint(800, 4000), tokens_out=0, estimated=True, cached=False, cost_usd=0.0, shadow_cost_usd=0.0, input_count=12)
-        with t.group('ingest_stage', 'store', 'INGEST', stage='store', chunks=12):
+        entries = [upload_reason(code, 'page 1' if code not in {'page_unreadable', 'vlm_page_limit'} else 'page 2') for code in case]
+        with t.group('ingest_stage', 'store', 'INGEST', stage='store', chunks=12, partial_reasons=[entry['message'] for entry in entries]):
             t.db('chunks', 'upsert', 300)
+        if entries:
+            t.doc.update(status_reason=entries, reason_codes=list(case), ingest_status='Partial')
+            session['uploads'].append((doc_id, filename, entries))
         if failed:
             t.doc['error_summary'] = 'Embedding quota exhausted; job paused'
             t.doc['limits_hit'] = ['quotas.embed_requests_per_day']
@@ -325,10 +425,10 @@ class Seeder:
         started = START_AT + timedelta(hours=rng.uniform(0, 160))
         if number == 11:
             started = datetime.now(timezone.utc) - timedelta(minutes=20)  # the one session still open
-        session = {'session_id': uuid4().hex, 'started_at': started, 'traces': [], 'flows': [], 'authed': False, 'escalated': False}
+        session = {'session_id': uuid4().hex, 'started_at': started, 'traces': [], 'flows': [], 'authed': False, 'escalated': False, 'uploads': []}
         authed_plan = number % 3 != 0
         plan = list(AUTHED if authed_plan else ANON)
-        for kind in rng.sample(SPECIAL, 2 if number % 4 else 3):
+        for kind in [*rng.sample(SPECIAL, 2 if number % 4 else 3), *FORCED.get(number, [])]:
             plan.insert(rng.randrange(2, len(plan)), kind)
         when = started
         for index, kind in enumerate(plan, 1):
@@ -336,6 +436,11 @@ class Seeder:
             self.turn(kind, session, when, session['authed'], index)
             if kind == 'upload_question':
                 self.ingest(session, when - timedelta(seconds=20))
+                # A retryable upload that was retried and then read fully: the same file appears twice, the second time clean.
+                if session['uploads'] and session['uploads'][-1][2][0]['retryable'] and not session.get('retried'):
+                    doc, name, _ = session['uploads'][-1]
+                    session['retried'] = True
+                    self.ingest(session, when + timedelta(seconds=90), case=[], doc_id=doc, filename=name)
         if number % 2 == 0:
             self.ingest(session, started + timedelta(seconds=40))
         self.sessions.append(self.session_doc(session, authed_plan, when))

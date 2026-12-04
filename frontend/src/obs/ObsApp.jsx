@@ -68,7 +68,7 @@ function FilterBar({ filters }) {
     <Input label={ui.obs.filter_tool} value={filters.tool} onChange={event => filters.set({ tool: event.target.value.trim() })} />
     <Select label={ui.obs.filter_status} value={filters.status} onChange={event => filters.set({ status: event.target.value })}
       options={[{ value: '', label: ui.obs.status_any }, ...['ok', 'partial', 'error'].map(value => ({ value, label: value }))]} />
-    <Button size="sm" onClick={() => filters.set({ session_id: '', model: '', tool: '', status: '', from: '', to: '' })}>{ui.obs.clear}</Button>
+    <Button size="sm" onClick={() => filters.set({ session_id: '', model: '', tool: '', status: '', outcome: '', intent: '', reason: '', from: '', to: '' })}>{ui.obs.clear}</Button>
   </div>;
 }
 
@@ -84,7 +84,7 @@ export function ObsApp() {
     else if (remembered.current) filters.set({ range: remembered.current });
   }, [location.pathname, location.search]);
   if (!token) return <TokenGate onToken={setToken} />;
-  const active = ['session_id', 'model', 'tool', 'status'].filter(name => filters[name]).length;
+  const active = ['session_id', 'model', 'tool', 'status', 'outcome', 'intent', 'reason'].filter(name => filters[name]).length;
   const index = Math.max(0, PAGES.findIndex(([path]) => path === here));
   return <ObsContext value={{ token, filters }}>
     <div className={`${styles.shell} ${collapsed ? styles.collapsed : ''}`}>

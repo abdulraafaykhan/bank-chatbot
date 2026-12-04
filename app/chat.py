@@ -3,7 +3,7 @@
 import re
 from types import SimpleNamespace
 
-from app import upload_view
+from app import reasons, upload_view
 from app.agent import Runner
 from app.config import get_settings
 from app.flows import Flows
@@ -14,6 +14,7 @@ from app.ingest.store import Store
 from app.log import log, mask_text, traced
 from app.prepass import extract
 from app.rag import envelope
+from app.reasons import note
 from app.session import Sessions, is_verified
 from app.tools.registry import Registry
 from app.unsupported import decline
@@ -26,7 +27,7 @@ class Chat:
         self.sessions, self.flows = Sessions(self.store), Flows(self.store)
         self.runner, self.embeddings = runner or Runner(llm), embeddings
 
-    def _agent(self, session, text):
+    def _agent(self, session, text, intent=None):
         log.path('agent', reason='requires tool selection or grounded answer')
         registry = Registry(session, self.store, embeddings=self.embeddings, message=text)
         outcome = self.runner.run(session, text, registry)
@@ -34,7 +35,36 @@ class Chat:
         if any(name == 'start_authentication' for name, _ in registry.results):
             self.sessions.hold(session, text)
         outcome['tools_called'] = [name for name, _ in registry.results]
-        return outcome
+        return self._settle(outcome, intent or self._intent(text, session), 'agent')
+
+    def _intent(self, text, session=None):
+        """The dashboard's intent name for a message: an open request or a service name first, then the configured word lists."""
+        cfg, lowered = get_settings(), text.lower()
+        active = (session or {}).get('active_flow')
+        if active:
+            return cfg.router['flow_intents'][active['flow']]
+        for name, aliases in cfg.conversation['flow_words'].items():
+            if any(alias in lowered for alias in aliases):
+                return cfg.router['flow_intents'][name]
+        for entry in cfg.router['intents']:
+            if any(re.search(rf'\b{re.escape(word)}\b', lowered) for word in entry['words']):
+                return entry['intent']
+        return 'other'
+
+    def _settle(self, result, intent, route):
+        """Outcome of a reply a model composed. The reason codes were set where each decision was made (agent, breaker, tools)."""
+        cfg = get_settings()
+        if any(name == 'escalate_to_human' for name in result.get('tools_called', [])):
+            outcome = 'handoff'
+            note('handoff_requested')
+        elif result.get('reason') in cfg.reasons['error_replies']:
+            outcome = 'error'
+        elif result.get('offer_handoff'):
+            outcome = 'declined'
+        else:
+            outcome = 'answered'
+        reasons.decide(outcome, intent, route)
+        return result
 
     def turn(self, message, *, session_id=None, attachments=(), action=None):
         session = self.sessions.load(session_id)
@@ -77,6 +107,8 @@ class Chat:
         with log.span('API', 'code only reply', type='code_only', handler='handoff'):
             result = registry.tools['escalate_to_human'].invoke({'reason': cfg.contact['handoff_reason']})
         reply = contact_reply(result['data']['ref_no']) if result['ok'] else result['display']
+        reasons.decide('handoff', 'other', 'code_only')
+        note('handoff_requested')
         return {'reply': reply, 'citations': [], 'tools_called': ['escalate_to_human']}
     def options(self, session):
         active = session.get('active_flow')
@@ -105,11 +137,15 @@ class Chat:
         cfg, auth = get_settings(), session['auth']
         if len(message) > cfg.agent['max_message_chars']:
             log.trace(user_message=mask_text(message), limits_hit=['agent.max_message_chars'])
+            reasons.decide('declined', 'other', 'code_only')
+            note('message_rejected')
             return {'reply': cfg.conversation['safe']['too_long'], 'citations': [], 'tools_called': []}
         parsed = extract(message)
         # A typed verification code is not stored, matching the terminal log.
         log.trace(user_message=cfg.ui['secret'] if parsed.code and auth['state'] == 'AWAITING_OTP' else parsed.text)
         if not re.search(r'\w', message):
+            reasons.decide('declined', 'other', 'code_only')
+            note('message_rejected')
             return {'reply': cfg.conversation['safe']['empty'], 'citations': [], 'tools_called': []}
         log.step('PREPASS', 'input extracted', message=None if parsed.code and auth['state'] == 'AWAITING_OTP' else parsed.text, hits=[name for name in ('mobile', 'account', 'code', 'postal_pin') if getattr(parsed, name)])
         if action == 'handoff':
@@ -149,12 +185,14 @@ class Chat:
         for group, entry in get_settings().conversation['smalltalk'].items():
             if ctx.normalized in entry['phrases']:
                 log.path('greeting', reason='exact ' + group)
+                reasons.decide('code_only', 'greeting', 'code_only')
                 return self._code_only('greeting', entry['reply'])
 
     def _step_command(self, ctx):
         # Logout is code, never a model reply: a model that merely says "logged out" leaves the session verified.
         if ctx.normalized in get_settings().conversation['commands']['logout']:
             log.path('code_only', reason='logout')
+            reasons.decide('code_only', 'other', 'code_only')
             with log.span('API', 'code only reply', type='code_only', handler='logout'):
                 fixed = self.sessions.logout(ctx.session)
             return {'reply': fixed['display'], 'citations': [], 'tools_called': [], 'skip_history': True}
@@ -162,10 +200,14 @@ class Chat:
     def _step_guard(self, ctx):
         cfg, session = get_settings(), ctx.session
         if any(word in ctx.parsed.command for word in cfg.conversation['safe']['forbidden_patterns']):
+            reasons.decide('declined', 'other', 'code_only')
+            note('forbidden_request')
             return {'reply': cfg.conversation['safe']['forbidden'], 'citations': [], 'tools_called': [], 'skip_history': True}
         # Customer files are owned by this session and can be parsed before login.
         if len(ctx.attachments) > cfg.uploads['max_files_per_message']:
             log.trace(limits_hit=['uploads.max_files_per_message'])
+            reasons.decide('declined', 'other', 'code_only')
+            note('upload_limit')
             return {'reply': cfg.knowledge['messages']['upload_limit'], 'citations': [], 'tools_called': [], 'skip_history': True}
         for attachment in ctx.attachments:
             uploads = UploadService(self.store)
@@ -178,6 +220,7 @@ class Chat:
         state = session['auth']['state']
         log.path('fast-otp' if state != 'VERIFIED' or parsed.code else 'fast-confirm', reason=fixed['code'])
         result = self._code_only('buttons' if state == 'VERIFIED' else 'otp', fixed['display'], code=fixed['code'])
+        reasons.decide('code_only', self._intent(parsed.text, session) if state == 'VERIFIED' else 'other', 'code_only')
         if ctx.personal and any(word in parsed.command for word in cfg.conversation['mixed_public_signals']) and state != 'VERIFIED':
             public = self._agent(session, parsed.text)
             result = {**public, 'reply': public['reply'] + '\n' + fixed['display']}
@@ -252,7 +295,10 @@ class Chat:
             return None
         if session['auth']['state'] == 'ANONYMOUS' and (parsed.mobile or parsed.account or ctx.personal):
             self.sessions.hold(session, parsed.text, ctx.attachments)
-            return self._fixed_result(ctx, self.sessions.start(session))
+            result = self._fixed_result(ctx, self.sessions.start(session))
+            reasons.decide('code_only', self._intent(parsed.text), 'code_only')
+            note('auth_required')
+            return result
         if not ctx.personal or session.get('active_flow') or not is_verified(session):
             return None
         shown = [word for word in cfg.conversation['personal'] if word in parsed.command]
@@ -260,6 +306,7 @@ class Chat:
         if entry is None:
             return None
         log.path('code_only', reason='account status keyword: ' + entry['id'])
+        reasons.decide('code_only', 'balance' if entry['id'] == 'balance' else 'card', 'code_only')
         registry = Registry(session, self.store, message=parsed.text)
         with log.span('API', 'code only reply', type='code_only', handler='account_status', tool=entry['tool']):
             # The tool re-checks the verified session itself, so a stale login gets the login prompt and not the data.
@@ -271,6 +318,8 @@ class Chat:
         found = None if ctx.session.get('active_flow') else decline(ctx.parsed.text)
         if found:
             log.path('code_only', reason='unsupported request: ' + found['topic'])
+            reasons.decide('unsupported', 'unsupported', 'code_only')
+            note('unsupported_request', topic=found['topic'])
             return self._code_only('unsupported', found['reply'], offer_handoff=True, topic=found['topic'])
 
     def _step_app_help(self, ctx):
@@ -278,6 +327,7 @@ class Chat:
         for entry in cfg.router['app_help']:
             if any(re.search(pattern, ctx.normalized) for pattern in entry['patterns']):
                 log.path('code_only', reason='app help: ' + entry['id'])
+                reasons.decide('code_only', 'app_help', 'code_only')
                 text = cfg.messages['help'][entry['id']].format(max_mb=cfg.uploads['max_mb'], max_files=cfg.uploads['max_files_per_message'], max_files_session=cfg.uploads['max_files_per_session'], extensions=', '.join(cfg.uploads['allowed_extensions']))
                 return self._code_only('app_help', text, help=entry['id'])
 
@@ -298,13 +348,18 @@ class Chat:
         texts = cfg.messages['file_view']
         if status == 'processing':
             log.path('code_only', reason='upload still processing')
+            reasons.decide('code_only', 'upload_show' if upload_view.wants_contents(question) else 'upload_question', 'code_only')
+            note('upload_not_ready')
             return self._code_only('upload', texts['processing'])
         if status == 'ask':
             log.path('code_only', reason='several files; asking which one')
+            reasons.decide('code_only', 'upload_show' if upload_view.wants_contents(question) else 'upload_question', 'code_only')
+            note('upload_ambiguous')
             session['pending_upload'] = {'question': parsed.text}
             return self._code_only('upload', texts['which'].format(names=', '.join(row['filename'] for row in rows)))
         if upload_view.wants_contents(question):
             log.path('code_only', reason='upload contents rendered from the stored extraction')
+            reasons.decide('code_only', 'upload_show', 'code_only')
             with log.span('API', 'code only reply', type='code_only', handler='upload_render', doc=document['doc_id']):
                 reply = upload_view.render(self.store, document)
             return {'reply': reply, 'citations': [], 'tools_called': [], 'history_text': texts['history_stub'].format(name=document['filename'])}
@@ -326,7 +381,7 @@ class Chat:
         else:
             outcome = self.runner.answer(session, registry, 'upload_answer', question, items)
         outcome['tools_called'] = ['search_my_documents']
-        return outcome
+        return self._settle(outcome, 'upload_question', 'upload')
 
     @staticmethod
     def _requesting(command):
@@ -348,6 +403,7 @@ class Chat:
                 words = cfg.router['facts']['slot_words'].get(step['slot'], [])
                 if step['slot'] not in cfg.knowledge['facts']['skip_slots'] and any(re.search(rf'\b{re.escape(word)}\b', command) for word in words):
                     log.path('code_only', reason='service option question: ' + name + '.' + step['slot'])
+                    reasons.decide('code_only', 'knowledge', 'code_only')
                     line = slot_line(step).lstrip('- ')
                     return self._code_only('facts', cfg.messages['help']['facts'].format(title=flow['title'], line=line), facts=name + '.' + step['slot'])
 
@@ -363,7 +419,7 @@ class Chat:
         """Everything else: retrieval runs in code with the existing relevance gate, then ONE model call with no tools (or the old agent loop when configured)."""
         cfg, session, text = get_settings(), ctx.session, ctx.parsed.text
         if cfg.router['knowledge_path'] != 'rag_first':
-            return self._agent(session, text)
+            return self._agent(session, text, intent='knowledge')
         log.path('rag', reason='knowledge path: retrieval in code, one model call without tools')
         registry = Registry(session, self.store, embeddings=self.embeddings, message=text)
         found = registry.tools['search_bank_knowledge'].invoke({'query': text})
@@ -373,7 +429,7 @@ class Chat:
         else:
             outcome = self.runner.answer(session, registry, 'knowledge_answer', text, items)
         outcome['tools_called'] = ['search_bank_knowledge']
-        return outcome
+        return self._settle(outcome, 'knowledge', 'knowledge')
 
     def _history_text(self, result):
         """What the model sees of this answer next turn: the words only, never passages, tables or tool output."""

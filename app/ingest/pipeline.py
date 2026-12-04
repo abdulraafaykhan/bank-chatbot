@@ -16,6 +16,7 @@ from app.ingest.store import Store
 from app.ingest.validation import validate_file
 from app.llm import QuotaExceeded, FakeLLM
 from app.log import log
+from app.reasons import upload_reason
 
 
 def image_notes(flags):
@@ -35,6 +36,33 @@ def image_notes(flags):
     notes = list(dict.fromkeys(notes))
     shown = get_settings().knowledge["retrieval"]["max_notes"]
     return notes if len(notes) <= shown else [*notes[:shown], messages["notes_more"].format(count=len(notes) - shown)]
+
+
+def describe(detail):
+    cell = re.fullmatch(r"(\d+):(\d+)", detail)
+    if cell:
+        return f"row {int(cell[1]) + 1}, column {int(cell[2]) + 1}"
+    return detail.strip(".").removesuffix(".value").replace("_", " ").replace(".", " / ")
+
+
+def status_reasons(page, result):
+    """status_reason entries for one image: why the image reader failed and what its review flags mean. Flags of one kind on a page are grouped."""
+    cfg = get_settings()
+    where, found, grouped = f"page {page}", [], {}
+    if result.get("failure"):
+        found.append(upload_reason(result["failure"], where))
+    for flag in result["flags"]:
+        kind, _, detail = flag.partition(":")
+        code = cfg.reasons["flag_codes"].get(kind)
+        # A failed reader already explains an unreadable image.
+        if code and not (code == "unreadable_image" and result.get("failure")):
+            grouped.setdefault(code, []).append(describe(detail) if detail else "")
+    for code, details in grouped.items():
+        details = [detail for detail in details if detail]
+        found.append(upload_reason(code, where + (f", {details[0]}" if len(details) == 1 else f", {len(details)} values" if details else "")))
+    if result.get("method") == "ocr" and 0 < result.get("confidence", 1) < cfg.ocr["min_confidence"] and result.get("classification") != "decorative":
+        found.append(upload_reason("ocr_low_confidence", where))
+    return found
 
 
 class Pipeline:
@@ -146,7 +174,7 @@ class Pipeline:
                     vlm_pages += 1
                     return True
 
-                flags, unreadable_pages = [], set()
+                flags, unreadable_pages, found = [], set(), []
                 for element in elements:
                     if element.type != "image":
                         resolved.append(element)
@@ -163,12 +191,14 @@ class Pipeline:
                         )
                     if result.get("needs_retry"):
                         # Keep the parse checkpoint so a resume only retries failed crops.
+                        document["status_reason"] = [upload_reason(result.get("failure") or "vlm_error", f"page {element.page}")]
                         document.update(processing_state="needs_retry", retry_after=utcnow() + timedelta(seconds=cfg.knowledge["images"]["retry_cooldown_seconds"]))
                         self.store.put("documents", identity, document)
                         job.update(state="needs_retry", stage="parse", updated_at=utcnow())
                         self.save_job(document, job)
                         return document
                     ocr_pages += result["method"] != "decorative"
+                    found.extend(status_reasons(element.page, result))
                     flags.extend(
                         {"page": element.page, "reason": flag}
                         for flag in result["flags"]
@@ -238,6 +268,7 @@ class Pipeline:
                     if len(chunks) > available:
                         chunks = chunks[: max(0, available)]
                         incomplete.append(cfg.knowledge["messages"]["chunks_partial"])
+                        found.append(upload_reason("chunk_limit", f"{len(chunks)} chunks"))
                     # Reserve only new chunks; resume overwrites deterministic identities.
                     new_chunks = len(chunks) - self.store.count(
                         "chunks", {"doc_id": document["doc_id"]}
@@ -275,6 +306,12 @@ class Pipeline:
                 document["counts"].update(chunks=len(chunks), tables=tables_count)
                 document["embedding_state"] = "pending"
                 document["warnings"] = [*incomplete, *notes]
+                if processed < total:
+                    found.append(upload_reason("page_limit", f"{processed} of {total} pages"))
+                found.extend(upload_reason("page_unreadable", f"page {page}") for page in sorted(unreadable_pages))
+                # A page that is only an unreadable picture is reported once, as an unreadable page.
+                found = [item for item in found if not (item["code"] == "unreadable_image" and item["where"] in {f"page {page}" for page in unreadable_pages})]
+                document["status_reason"] = list({(item["code"], item["where"]): item for item in found}.values())
                 document["processing_state"] = "partial" if incomplete else "ready"
                 self.store.put("documents", identity, document)
                 job.update(

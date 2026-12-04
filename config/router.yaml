@@ -46,3 +46,12 @@ agent:
   # With a service name (cheque book, debit card) these words turn a question into a request, which needs the agent's set_slots tools.
   request_words: [want, need, request, apply, order, issue, "i would like", "i'd like", "give me", "get me"]
   escalation: [lost, stolen, fraud, scam, hacked, unauthorised, unauthorized, complaint, representative, human, "talk to", "speak to"]
+
+# Which intent a message has, for the dashboard. A service name (conversation.flow_words) wins, then the first list whose word is in the message.
+intents:
+  - {intent: emi, words: [emi, installment, instalment, calculate, calculator]}
+  - {intent: rate, words: [rate, rates, interest, tenure]}
+  - {intent: statement, words: [statement, transactions]}
+  - {intent: balance, words: [balance]}
+  - {intent: card, words: [card details, card info, card status, card active, card limit]}
+flow_intents: {chequebook: cheque_flow, debit_card: debit_card_flow}

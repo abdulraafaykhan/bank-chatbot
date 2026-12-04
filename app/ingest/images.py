@@ -484,6 +484,7 @@ class ImageCascade:
                         structured["overall_confidence"] = round(final, 4)
                     result.update(
                         needs_retry=response.get("needs_retry", False),
+                        failure=response.get("failure") if response.get("needs_retry") or response.get("status") == "unreadable" else None,
                         processing_state="needs_retry" if response.get("needs_retry") else "done",
                         text=cfg.knowledge["messages"]["unreadable"] if nothing_read else response["text"],
                         structured=structured,

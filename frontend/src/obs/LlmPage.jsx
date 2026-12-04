@@ -5,12 +5,13 @@ import { Badge } from '../components/Badge.jsx';
 import { BarList } from '../components/BarList.jsx';
 import { Card, KpiCard } from '../components/Card.jsx';
 import { DataTable } from '../components/DataTable.jsx';
-import { ms, num, percent, usd } from './format.js';
+import { ms, num, percent, time, usd } from './format.js';
 import { Block, Boundary, DemoBadge } from './PageState.jsx';
 import { useObs, useObsQuery } from './obsState.js';
 import styles from './Pages.module.css';
 
 const counts = map => Object.entries(map).map(([key, value]) => `${key} ${value}`).join(', ') || '–';
+const PARTS = ['system', 'tool_schemas', 'history', 'tool_results', 'user_message'];
 const axis = { tick: { fill: 'var(--chart-axis)', fontSize: 12 }, stroke: 'var(--chart-grid)' };
 
 /**
@@ -61,6 +62,28 @@ export function LlmPage() {
             value: `${num(row.used)} / ${num(row.budget)} (${row.pct}%)`, share: row.pct / 100, tone: row.pct >= row.warn_pct ? 'warning' : undefined }))} />
           <h3 className={styles.sub}>{ui.obs.context_title}</h3>
           {data.context.length ? <BarList label={ui.obs.context_title} items={data.context.map(row => ({ label: row.model, value: `${num(row.avg_used)} / ${num(row.window)} (${row.avg_pct}%)`, share: row.avg_pct / 100 }))} /> : <p className={styles.hint}>{ui.obs.none}</p>}
+        </Card>
+      </div>
+      <Block title={ui.obs.error_causes_title}>
+        {data.models.some(model => model.errors) ? <div className={styles.two}>{data.models.filter(model => model.errors).map(model => <Card key={model.model} title={model.model}>
+          <p className={styles.hint}>{num(model.errors)} / {num(model.calls)} ({percent(model.error_rate)})</p>
+          <BarList mono={false} label={model.model} items={Object.entries(model.causes).map(([cause, count]) => ({ label: cause, value: num(count), share: count / model.errors, tone: 'danger' }))} />
+        </Card>)}</div> : <p className={styles.hint}>{ui.obs.error_causes_none}</p>}
+      </Block>
+      <Block title={ui.obs.cooldown_title}>
+        {data.cooldowns.length ? <BarList mono={false} label={ui.obs.cooldown_title} items={data.cooldowns.slice(0, 12).map((row, index) => ({ label: `${time(row.at)} · ${row.model}`, hint: row.why, value: ui.obs.cooldown_seconds.replace('{seconds}', row.seconds), share: row.seconds / Math.max(...data.cooldowns.map(item => item.seconds || 1)), tone: 'warning', to: `/observability/traces/${row.trace_id}?tab=spans&span=${row.span_id}` })).map((item, index) => ({ ...item, label: `${item.label} #${index + 1}` }))} /> : <p className={styles.hint}>{ui.obs.cooldown_none}</p>}
+      </Block>
+      <div className={styles.two}>
+        <Card title={ui.obs.components_title}>
+          {data.token_components.length ? <div className={styles.chart}><ResponsiveContainer width="100%" height="100%" minWidth={0}>
+            <BarChart data={data.token_components} layout="vertical"><CartesianGrid stroke="var(--chart-grid)" horizontal={false} /><XAxis type="number" {...axis} /><YAxis type="category" dataKey="model" {...axis} width={110} tickFormatter={name => name.split('/').pop()} />
+              <ChartTip contentStyle={{ background: 'var(--color-surface-raised)', border: '1px solid var(--color-border)' }} /><Legend />
+              {PARTS.map((part, index) => <Bar key={part} dataKey={part} name={ui.obs['component_' + part]} stackId="tokens" fill={`var(--data-${index + 1})`} />)}
+            </BarChart></ResponsiveContainer></div> : <p className={styles.hint}>{ui.obs.components_none}</p>}
+          <p className={styles.hint}>{ui.obs.bar_hint}</p>
+        </Card>
+        <Card title={ui.obs.path_tokens_title}>
+          {data.tokens_by_path.some(row => row.turns) ? <BarList mono={false} label={ui.obs.path_tokens_title} items={data.tokens_by_path.map(row => ({ label: ui.obs['path_' + row.path] || row.path, value: `${num(row.avg_tokens_in)} · ${num(row.turns)} ${ui.obs.col_turns}`, share: row.avg_tokens_in / Math.max(1, ...data.tokens_by_path.map(item => item.avg_tokens_in)) }))} /> : <p className={styles.hint}>{ui.obs.path_tokens_none}</p>}
         </Card>
       </div>
       <Block title={ui.obs.fallback_matrix} note={ui.obs.fallback_note}>

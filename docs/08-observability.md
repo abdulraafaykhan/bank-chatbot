@@ -15,6 +15,8 @@ Goal: see exactly what the system did for every message, session, upload and ing
 
 **obs_traces**: `trace_id`, `kind` (turn | ingest | script), `session_id`, `turn_index`, `started_at`, `duration_ms`, `status` (ok | error | partial), `user_message`, `assistant_message`, `path` (llm | code_only | greeting | otp | button), `auth_state`, `models_used` [], `fallback_used` (bool), `tokens_in`, `tokens_out`, `cost_usd_est`, `shadow_cost_usd`, `tool_calls` (int), `reasoning_steps` (int), `limits_hit` [], `tools_visible` [names] and `tools_visible_reason`, `citations` {used, valid, invalid}, `number_check` {passed, repaired}, `flow` {name, state_before, state_after}, `feedback`, `error_summary`, `config_snapshot_id`.
 
+Stage 3 adds, set in code where the decision is made (`app/reasons.py`, explained in `config/reasons.yaml`): `outcome` (answered | code_only | declined | handoff | unsupported | error), `intent` (balance, card, statement, cheque_flow, debit_card_flow, knowledge, upload_show, upload_question, app_help, rate, emi, unsupported, greeting, other), `route` (code_only | knowledge | agent | upload), `reason_codes` and `reasons` [{code, span_id, detail}]. A declined or unsupported turn is `partial`, never `ok`. Ingest traces and documents carry `status_reason` [{code, where, message, severity, retryable}].
+
 **obs_spans**: `span_id`, `trace_id`, `parent_id`, `type`, `name`, `started_at`, `duration_ms`, `status`, `error` {type, message}, `input`, `output` (full, masked, size-capped by config, with a `truncated` flag), `attrs` (type-specific, see §3).
 
 **obs_events**: `trace_id`, `span_id`, `at`, `level`, `area`, `message`, `attrs`. This is the LOG section: the same lines the terminal prints, stored per turn so the UI can show them.
@@ -79,6 +81,9 @@ Left sidebar nav, top bar with time range and filters, every chart and row drill
 10. **Errors**: grouped by type and component, count, first/last seen, example trace link.
 11. **Security and audit**: account-tool calls without auth (must be 0), identity mismatch attempts (must be 0), injection-like text found in uploads/chunks, unmasked-number detections in replies, blocked tool attempts.
 12. **System**: config snapshots with diff between them, DB latency, queue depth and dropped-write count, app version.
+
+## 7b. Explanations (Stage 3)
+Trace detail opens with a **Why** panel (outcome, intent, each reason in plain English with a button to the span that caused it). The waterfall marks retry, fallback, 429, cooldown, step limit, token budget, number-check failure (with the failing numbers) and decline; Key events (default) hides db and quota spans and "Show all spans" brings them back. The traces list has Outcome and Reasons columns and server-side filters `outcome`, `intent`, `reason`. Overview adds top decline reasons, top partial-upload reasons and a Feature health table per intent. LLM adds failure causes per model, a cooldown timeline, input tokens by component and average input tokens by path. Ingestion adds partial files with their reasons and a retry marker. The chat file card shows "Why?" and a Retry button (`POST /api/upload/{id}/retry`) when a reason is retryable; it re-reads only the failed images.
 
 ## 8. Tests (only these)
 Span writer is non-blocking and failure-safe (kill DB, chat still works); masking applied to stored content; `store_content: false` stores no text; cost calculation from the price table; estimated flag; one aggregation per page returns the documented shape; ADMIN_TOKEN 401 and 200.

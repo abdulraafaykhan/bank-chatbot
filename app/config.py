@@ -105,6 +105,9 @@ class Observability(BaseModel):
     error_rate_warn: float = Field(ge=0)
     fallback_rate_warn: float = Field(ge=0)
     quota_warn_pct: int = Field(gt=0, le=100)
+    model_error_rate_warn: float = Field(ge=0)
+    model_error_min_calls: int = Field(gt=0)
+    avg_input_tokens_warn: int = Field(gt=0)
     default_time_range: str
     content_keys: list[str]
     query_row_cap: int = Field(gt=0)
@@ -144,6 +147,7 @@ class Settings(BaseModel):
     seed: dict[str, Any]
     knowledge: dict[str, Any]
     router: dict[str, Any]
+    reasons: dict[str, Any]
     verify: dict[str, Any]
     conversation: dict[str, Any]
     ui: dict[str, Any]
@@ -197,6 +201,7 @@ def load_settings(root: Path = ROOT, secrets: Secrets | None = None) -> Settings
             contact=_yaml(root / "config/contact.yaml"),
             knowledge=_yaml(root / "config/knowledge.yaml"),
             router=_yaml(root / "config/router.yaml"),
+            reasons=_yaml(root / "config/reasons.yaml"),
             conversation=_yaml(root / "config/conversation.yaml"),
             ui=json.loads((root / "config/ui.json").read_text(encoding="utf-8")),
             flows={path.stem: _yaml(path) for path in sorted((root / "config/flows").glob("*.yaml"))},

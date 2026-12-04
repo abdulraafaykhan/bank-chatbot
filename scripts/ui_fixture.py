@@ -11,6 +11,7 @@ from tests.memory_store import MemoryStore
 from fastapi.routing import APIRoute
 from pydantic import SecretStr
 from app import obs_api
+from app.reasons import upload_reason
 from scripts.seed_traces import Seeder
 
 
@@ -50,8 +51,16 @@ def ready(attachment_id: str):
     return {'ok': True}
 
 
-# Test-only route precedes the static mount; never exported by app.main.
+def partial(attachment_id: str):
+    """A file read only in part: one failed image read that trying again can fix, one that it cannot."""
+    reasons = [upload_reason('vlm_bad_json', 'page 1'), upload_reason('numeric_disagreement', 'page 1, row 2, column 3')]
+    store.patch('documents', {'attachment.id': attachment_id}, {'$set': {'attachment.status': 'Partial', 'attachment.status_reason': reasons, 'status_reason': reasons}})
+    return {'ok': True}
+
+
+# Test-only routes precede the static mount; never exported by app.main.
 app.router.routes.insert(0, APIRoute('/fixture/ready/{attachment_id}', ready, methods=['POST']))
+app.router.routes.insert(0, APIRoute('/fixture/partial/{attachment_id}', partial, methods=['POST']))
 
 if __name__ == '__main__':
     import uvicorn

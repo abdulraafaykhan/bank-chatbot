@@ -334,7 +334,8 @@ def trace_docs(state: dict, kind: str, duration_ms: float, cfg):
     ingest = extra.get('ingest_status')
     if extra.get('error_summary') or http >= 500 or ingest == 'Failed':
         status = 'error'
-    elif failed or extra.get('fallback_used') or limits or ingest == 'Partial':
+    elif failed or extra.get('fallback_used') or limits or ingest == 'Partial' or extra.get('outcome') in {'declined', 'unsupported'}:
+        # A decline is never hidden behind "ok".
         status = 'partial'
     else:
         status = 'ok'
@@ -343,6 +344,8 @@ def trace_docs(state: dict, kind: str, duration_ms: float, cfg):
     path = None if trace_kind != 'turn' else PATH_TYPES.get(raw_path) or ('llm' if llm_calls else 'code_only')
     store = cfg.store_content
     started = state['started_at']
+    status_reason = sanitize(extra.get('status_reason', []))
+    reason_codes = list(dict.fromkeys([*extra.get('reason_codes', []), *(entry['code'] for entry in status_reason)]))
     tokens = state['tokens']
     session_id = extra.get('session_id')
     trace = {
@@ -359,6 +362,8 @@ def trace_docs(state: dict, kind: str, duration_ms: float, cfg):
         'feedback': None, 'error_summary': summary, 'http_status': http, 'span_count': len(spans),
         'docs': extra.get('docs', []), 'filenames': extra.get('filenames', []) if store else [],
         'config_snapshot_id': current_snapshot()['snapshot_id'],
+        'outcome': extra.get('outcome') or ('error' if trace_kind == 'turn' and status == 'error' else None), 'intent': extra.get('intent'), 'route': extra.get('route'),
+        'reason_codes': reason_codes, 'reasons': sanitize(extra.get('reasons', [])), 'status_reason': status_reason, 'ingest_status': ingest,
     }
     return trace, session_update(trace, extra, spans) if session_id else None
 

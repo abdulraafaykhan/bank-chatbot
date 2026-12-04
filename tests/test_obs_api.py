@@ -20,10 +20,10 @@ from scripts.seed_traces import Seeder  # noqa: E402
 TOKEN = 'test-admin-token'
 HEADERS = {'X-Admin-Token': TOKEN}
 PAGES = {
-    '/api/obs/overview': {'meta', 'kpis', 'sparklines', 'series', 'model_share', 'warnings', 'recent_errors', 'slowest_turns'},
+    '/api/obs/overview': {'meta', 'kpis', 'sparklines', 'series', 'model_share', 'warnings', 'recent_errors', 'slowest_turns', 'feature_health', 'decline_reasons', 'partial_upload_reasons'},
     '/api/obs/sessions': {'meta', 'items', 'next_cursor'},
-    '/api/obs/traces': {'meta', 'items', 'next_cursor'},
-    '/api/obs/llm': {'meta', 'models', 'fallback_matrix', 'fallback_chains', 'context', 'quota_headroom', 'tokens'},
+    '/api/obs/traces': {'meta', 'items', 'next_cursor', 'catalog'},
+    '/api/obs/llm': {'meta', 'models', 'fallback_matrix', 'fallback_chains', 'context', 'quota_headroom', 'tokens', 'cooldowns', 'token_components', 'tokens_by_path'},
     '/api/obs/tools': {'meta', 'tools', 'never_called', 'limit_hits', 'visibility'},
     '/api/obs/rag': {'meta', 'retrieval', 'score_distribution', 'top_docs', 'never_retrieved', 'weak_queries', 'recent_searches', 'citations', 'lookup_rate'},
     '/api/obs/ingestion': {'meta', 'jobs', 'stage_timings', 'failures', 'stuck', 'uploads'},
@@ -111,9 +111,15 @@ def test_overview_numbers_match_the_seed(client, seeded):
 
 
 def test_warnings_come_from_config_thresholds(client):
-    assert {w['code'] for w in get(client, '/api/obs/overview').json()['warnings']} == {'slow_turns'}
     cfg = get_settings().observability
-    cfg.error_rate_warn, cfg.fallback_rate_warn, cfg.slow_turn_ms = 0.001, 0.001, 10**9
+    assert 'slow_turns' in {w['code'] for w in get(client, '/api/obs/overview').json()['warnings']}
+    # The new thresholds: a model's failed share and the average input tokens per turn.
+    cfg.error_rate_warn, cfg.fallback_rate_warn, cfg.slow_turn_ms = 10, 10, 10**9
+    cfg.model_error_rate_warn, cfg.avg_input_tokens_warn = 0.01, 1
+    found = {w['code']: w for w in get(client, '/api/obs/overview').json()['warnings']}
+    assert set(found) == {'model_error_rate', 'avg_input_tokens'} and found['avg_input_tokens']['threshold'] == 1
+    cfg.model_error_rate_warn, cfg.avg_input_tokens_warn = 10, 10**9
+    cfg.error_rate_warn, cfg.fallback_rate_warn = 0.001, 0.001
     found = {w['code']: w for w in get(client, '/api/obs/overview').json()['warnings']}
     assert set(found) == {'error_rate', 'fallback_rate'} and found['error_rate']['threshold'] == 0.001
 

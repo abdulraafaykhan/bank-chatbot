@@ -21,3 +21,6 @@
 .family6 { background: var(--data-6); }
 .error { background: var(--color-danger); outline: 2px solid var(--color-danger-soft); }
 .duration { flex: none; margin-left: auto; font-size: 11px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.marker { flex: none; padding: 0 var(--space-1); border-radius: var(--radius-sm); background: var(--color-warning-soft); color: var(--color-warning); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.marker_429, .marker_decline, .marker_number_check { background: var(--color-danger-soft); color: var(--color-danger); }
+.marker_fallback, .marker_cooldown { background: var(--color-info-soft); color: var(--color-info); }

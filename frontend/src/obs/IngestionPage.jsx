@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import ui from '../../../config/ui.json';
-import { StatusPill } from '../components/Badge.jsx';
+import { Badge, StatusPill } from '../components/Badge.jsx';
 import { BarList } from '../components/BarList.jsx';
 import { Card, KpiCard } from '../components/Card.jsx';
 import { DataTable } from '../components/DataTable.jsx';
@@ -63,6 +63,17 @@ export function IngestionPage() {
           <BarList mono={false} label={ui.obs.uploads} items={[{ label: ui.obs.accepted, value: String(uploads.accepted), share: uploads.accepted / total }, { label: ui.obs.rejected, value: String(uploads.rejected), share: uploads.rejected / total, tone: 'danger' }]} />
         </Block>
       </div>
+      <Block title={ui.obs.partial_files_title} note={ui.obs.partial_files_note}>
+        <DataTable label={ui.obs.partial_files_title} filterKeys={['code', 'retry']} empty={<p className={styles.hint}>{ui.obs.no_partial_files}</p>} rowHref={row => `/observability/traces/${row.trace_id}`} defaultSort={{ key: 'started_at', direction: -1 }}
+          rows={jobs.flatMap(job => (job.status_reason || []).map((entry, index) => ({ ...entry, id: `${job.trace_id}-${index}`, trace_id: job.trace_id, started_at: job.started_at, seeded: job.seeded, name: job.name, retried: job.retried, retry: entry.retryable ? ui.obs.retryable : ui.obs.not_retryable })))}
+          columns={[
+            { key: 'name', label: ui.obs.col_file, render: row => <>{row.name} <DemoBadge show={row.seeded} /></> },
+            { key: 'code', label: ui.obs.col_reasons, render: row => <Badge tone={row.severity === 'danger' ? 'danger' : row.severity === 'warning' ? 'warning' : 'neutral'}>{row.code}</Badge> },
+            { key: 'where', label: ui.obs.col_where }, { key: 'message', label: ui.obs.col_message_text },
+            { key: 'retry', label: ui.obs.retryable, render: row => <><Badge tone={row.retryable ? 'info' : 'neutral'}>{row.retry}</Badge>{row.retried ? <Badge tone="success">{ui.obs.retried.replace('{n}', row.retried)}</Badge> : null}</> },
+            { key: 'started_at', label: ui.obs.col_time, render: row => time(row.started_at) },
+          ]} />
+      </Block>
       <Block title={ui.obs.failures} note={data.failures.length ? null : ui.obs.no_failures}>
         {data.failures.length > 0 && <DataTable label={ui.obs.failures} filterKeys={['kind']} rowHref={row => `/observability/traces/${row.trace_id}`} rows={data.failures.map(job => ({ ...job, id: job.trace_id, name: job.filename || job.doc_id || job.trace_id }))}
           columns={[{ key: 'started_at', label: ui.obs.col_time, render: row => <>{time(row.started_at)} <DemoBadge show={row.seeded} /></> }, { key: 'name', label: ui.obs.col_file }, { key: 'kind', label: ui.obs.col_kind }, { key: 'error_summary', label: ui.obs.col_summary }]} />}

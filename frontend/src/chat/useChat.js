@@ -127,6 +127,19 @@ export function useChat() {
     }
     catch (err) { if (version === generation.current && !await expired(err)) toast(err.message); }
   }
+  // Retry only the images the reader failed on; the server answers with the card (now Processing) and the poll above settles it.
+  async function retryFile(card) {
+    const version = generation.current;
+    event('retry_file', { attachment_id: card.id });
+    try {
+      const fresh = await post(`/upload/${card.id}/retry`, {});
+      if (version !== generation.current) return;
+      const update = old => old.map(item => item.id === card.id ? { ...item, ...fresh } : item);
+      setPending(update); setTurns(old => old.map(turn => ({ ...turn, attachments: update(turn.attachments || []) })));
+      setSession(old => ({ ...old, attachments: update(old.attachments || []) }));
+    }
+    catch (err) { if (version === generation.current && !await expired(err)) toast(`${card.name}: ${err.message || ui.retry_failed}`); }
+  }
   function open(card) {
     event('attachment_open', { attachment_id: card.id });
     if ([ui.expired, ui.failed, ui.deleted].includes(card.status)) return;
@@ -177,5 +190,5 @@ export function useChat() {
     queue.current.push({ turn, message, action, sessionId: session.session_id, version: generation.current }); pump();
   }
 
-  return { session, turns, text, setText, pending, busy, error, setError, blocked, ended, loadFailed, preview, setPreview, limits, event, start, attach, remove, open, send };
+  return { session, turns, text, setText, pending, busy, error, setError, blocked, ended, loadFailed, preview, setPreview, limits, event, start, attach, remove, open, retryFile, send };
 }

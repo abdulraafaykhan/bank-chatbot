@@ -342,6 +342,8 @@ class LLMClient:
             *getattr(self.settings.models, f"vlm_{mode}_fallbacks"),
         ]
         timeout = getattr(self.settings.llm, f"vlm_{mode}_timeout_seconds")
+        # Why the last provider failed, for the upload's status_reason (app/reasons.py codes).
+        cause = None
         for position, model in enumerate(chain):
             try:
                 # Switch providers immediately instead of spending another timeout on the same model.
@@ -373,6 +375,7 @@ class LLMClient:
                             "structured": None,
                             "status": "unreadable",
                             "confidence": "low",
+                            "failure": "vlm_bad_json",
                             "warning": self.settings.messages["upload"][
                                 "unreadable_image"
                             ],
@@ -391,10 +394,13 @@ class LLMClient:
                         "warning": None,
                     }
             except QuotaExceeded:
+                cause = "vlm_quota_exhausted"
                 break
             except Exception as exc:
                 if not _vision_fallback_error(exc):
                     raise
+                status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+                cause = "vlm_rate_limited" if status == 429 else "vlm_error" if isinstance(status, int) else "vlm_timeout"
                 log.trace(fallback_used=True)
                 log.step(
                     "VLM",
@@ -415,6 +421,7 @@ class LLMClient:
             "structured": None,
             "status": "unreadable",
             "needs_retry": True,
+            "failure": cause or "vlm_error",
         }
 
     def _vision(

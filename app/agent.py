@@ -21,6 +21,7 @@ from app.config import ROOT, get_settings
 from app.ingest.models import digest
 from app.llm import QuotaGuard, _agent_fallback_error, record_usage
 from app.obs import estimate_tokens
+from app import reasons
 from app.tools.registry import BoundTool
 from app.usage import meter, session_context
 from app.log import log, mask_text, mask_payload, traced
@@ -324,7 +325,8 @@ class Runner:
         searches = [(name, result) for name, result in results if name.startswith('search_')]
         return bool(results) and len(searches) == len(results) and all(result['data'].get('no_good_match') for _, result in searches)
 
-    def _decline(self, key):
+    def _decline(self, key, code=None):
+        reasons.note(code or get_settings().reasons['decline_codes'].get(key, key))
         return {'reply': get_settings().messages['answers'][key], 'citations': [], 'usage': self.usage, 'offer_handoff': True, 'reason': key}
 
     def _repair(self, reply, errors, registry):
@@ -414,9 +416,11 @@ class Runner:
                 why = self.health.refusal(model, estimate_tokens(json.dumps(messages, default=str)) + limits.max_output_tokens[role])
                 if why:
                     log.step('AGENT', 'model skipped before sending', model=model, why=why)
+                    reasons.note('circuit_open' if why == 'cooling' else 'no_headroom', model=model)
                     break
                 if registry.attempts >= cfg.agent['max_attempts_per_turn']:
                     log.trace(limits_hit=['agent.max_attempts_per_turn'])
+                    reasons.note('attempts_exhausted')
                     return None
                 registry.attempts += 1
                 registry.refused = None
@@ -434,11 +438,13 @@ class Runner:
                     if status == 413 and not trimmed:
                         # Too large: one retry on the same model with history dropped and results cut to the context budget.
                         self.health.failed(model, status)
+                        reasons.note('request_too_large', model=model)
                         trimmed = True
                         continue
                     if status == 400 and not corrected:
                         # Malformed tool call: one retry on the same model that shows it its own error.
                         self.health.failed(model, status)
+                        reasons.note('malformed_tool_call', model=model)
                         corrected = True
                         note = '\n' + cfg.conversation['agent']['tool_error_note'].format(error=mask_text(str(exc))[:limits.error_text_chars])
                         continue
@@ -453,6 +459,7 @@ class Runner:
                 return None
             log.trace(fallback_used=True)
             log.step('AGENT', 'fallback switch', model=model)
+            reasons.note('model_fallback', frm=model)
             previous = model
         return None
 
@@ -518,12 +525,13 @@ class Runner:
         if self.budget.stopped:
             log.trace(limits_hit=['agent.turn_input_token_budget'])
             log.step('AGENT', 'turn token budget reached; configured decline', spent=self.budget.spent, limit=self.budget.limit, why='the next step would pass the per-turn input token budget')
-            return self._decline('limit_reached')
+            return self._decline('limit_reached', code='token_budget')
         if reply is None and registry.steps >= cfg.agent['max_steps']:
             log.trace(limits_hit=['agent.max_steps'])
             return self._decline('limit_reached')
         if reply is None:
             log.trace(error_summary='every configured agent model failed')
+            reasons.note('model_failed')
             return {'reply': cfg.messages['answers']['retry_later'], 'citations': [], 'usage': self.usage, 'reason': 'retry_later'}
         # A search that found nothing relevant is declined by code, whatever the model wrote, so nothing is made up.
         if self._nothing_found(registry):
@@ -540,6 +548,11 @@ class Runner:
             valid, errors = check(reply, registry.results)
             log.attrs(number_check=not errors['numbers'], citation_check=not errors['citations'] and not errors['missing_citation'], repaired=not valid,
                       failed_numbers=[f'{value}{" " + unit if unit else ""}' for value, unit in errors['numbers']], failed_citations=errors['citations'], missing_citation=errors['missing_citation'])
+            # Noted inside the span, so the dashboard links the reason to this check.
+            if errors['numbers']:
+                reasons.note('number_check_failed', numbers=[value for value, _ in errors['numbers']])
+            if errors['citations'] or errors['missing_citation']:
+                reasons.note('citation_check_failed', invalid=errors['citations'], missing=errors['missing_citation'])
         used = len(re.findall(r'\[(\d+)\]', reply))
         log.trace(citations={'used': used, 'valid': used - len(errors['citations']), 'invalid': len(errors['citations'])}, number_check={'passed': valid, 'repaired': False})
         log.step('VERIFY', 'number and citation check', passed=valid, errors=errors, why='every number and citation must match tool evidence')
@@ -554,6 +567,7 @@ class Runner:
         guarded = self._guard(reply)
         if guarded != reply:
             log.step('VERIFY', 'internal tool wording removed from the reply', why='configured internal phrases never reach a customer')
+            reasons.note('guard_phrase')
         if guarded is None:
             # A failed tool or a refusal is told in the configured customer wording, never the tool's own.
             code = next((result['code'] for _, result in reversed(registry.results) if result['code'] in cfg.messages['errors']), None)

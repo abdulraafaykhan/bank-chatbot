@@ -15,7 +15,7 @@ import styles from './OverviewPage.module.css';
 const axis = { tick: { fill: 'var(--chart-axis)', fontSize: 12 }, stroke: 'var(--chart-grid)' };
 const tip = { background: 'var(--color-surface-raised)', border: '1px solid var(--color-border)', color: 'var(--color-text)' };
 // Where a warning sends you: the page that explains it.
-const WARNING_PAGE = { error_rate: 'errors', fallback_rate: 'llm', slow_turns: 'traces', dropped_writes: 'system' };
+const WARNING_PAGE = { error_rate: 'errors', fallback_rate: 'llm', model_error_rate: 'llm', avg_input_tokens: 'llm', slow_turns: 'traces', dropped_writes: 'system' };
 
 function Chart({ title, to, children, hint }) {
   return <Card title={title} actions={<Link to={to} className={styles.open}>{ui.obs.view_traces}</Link>}>
@@ -68,6 +68,24 @@ export function OverviewPage() {
       </div>
       <Card title={ui.obs.models_title}>
         <BarList label={ui.obs.models_title} items={data.model_share.map(model => ({ label: model.model, value: `${percent(model.share)} · ${num(model.calls)}`, share: model.share, to: filters.link('traces', { model: model.model }) }))} />
+      </Card>
+      <div className={styles.tables}>
+        <Card title={ui.obs.decline_reasons_title}>
+          {data.decline_reasons.length ? <BarList mono={false} label={ui.obs.decline_reasons_title} items={data.decline_reasons.map(row => ({ label: row.code, hint: row.sentence, value: num(row.count), share: row.count / data.decline_reasons[0].count, tone: row.severity === 'danger' ? 'danger' : 'warning', to: filters.link('traces', { reason: row.code }) }))} /> : <p className={styles.none}>{ui.obs.decline_reasons_none}</p>}
+        </Card>
+        <Card title={ui.obs.partial_reasons_title}>
+          {data.partial_upload_reasons.length ? <BarList mono={false} label={ui.obs.partial_reasons_title} items={data.partial_upload_reasons.map(row => ({ label: row.code, hint: `${row.message} ${row.retryable ? ui.obs.retryable : ui.obs.not_retryable}`, value: num(row.count), share: row.count / data.partial_upload_reasons[0].count, tone: row.severity === 'danger' ? 'danger' : 'warning', to: filters.link('ingestion') }))} /> : <p className={styles.none}>{ui.obs.partial_reasons_none}</p>}
+        </Card>
+      </div>
+      <Card title={ui.obs.feature_health}>
+        <p className={styles.hint}>{ui.obs.feature_health_note}</p>
+        <DataTable label={ui.obs.feature_health} searchable={false} pageSize={20} defaultSort={{ key: 'turns', direction: -1 }} rows={data.feature_health.map(row => ({ ...row, id: row.intent }))} rowHref={row => filters.link('traces', { intent: row.intent })}
+          columns={[
+            { key: 'intent', label: ui.obs.col_feature }, { key: 'turns', label: ui.obs.col_turns, align: 'right', render: row => num(row.turns) },
+            { key: 'answered', label: ui.obs.col_answered, align: 'right', render: row => percent(row.answered) }, { key: 'declined', label: ui.obs.col_declined, align: 'right', render: row => percent(row.declined) },
+            { key: 'error', label: ui.obs.col_error_pct, align: 'right', render: row => percent(row.error) }, { key: 'p50_ms', label: 'p50', align: 'right', render: row => ms(row.p50_ms) },
+            { key: 'avg_tokens_in', label: ui.obs.col_avg_in, align: 'right', render: row => num(row.avg_tokens_in) },
+          ]} />
       </Card>
       <div className={styles.tables}>
         <Card title={ui.obs.recent_errors}>

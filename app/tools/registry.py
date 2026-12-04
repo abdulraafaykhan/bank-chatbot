@@ -15,6 +15,7 @@ from app.handoff import create_handoff
 from app.ingest.models import digest, utcnow
 from app.log import log, mask_text, mask_payload
 from app.money import calculate_emi, format_money, rupees_to_paise
+from app.reasons import note
 from app.rag import envelope, lookup_rate, search_knowledge
 from app.session import Sessions, is_verified
 from app.uploads import UploadService
@@ -162,6 +163,8 @@ class BoundTool(BaseTool):
             result = envelope('UPSTREAM_ERROR', display=get_settings().messages['answers']['retry_later'])
         registry.results.append((self.name, result))
         log.step('TOOL', 'result', tool=self.name, args=arguments or {}, code=result['code'])
+        if result['code'] in get_settings().messages['errors']:
+            note('tool_error', tool=self.name, code=result['code'])
         if result['code'] == 'INVALID_ARGUMENT':
             registry.invalid[self.name] = registry.invalid.get(self.name, 0) + 1
         if self.name.startswith('search_') and result['code'] != 'RATE_LIMITED':
@@ -289,6 +292,7 @@ class Registry:
         result = envelope('NOT_VERIFIED', display=self.sessions.start(self.session)['display'])
         self.results.append((tool, result))
         log.step('TOOL', 'login required', tool=tool, why='account data needs a verified session at execution time')
+        note('auth_required', tool=tool)
         return result
 
     def visible(self):

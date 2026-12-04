@@ -11,6 +11,9 @@ slow_turn_ms: 8000
 error_rate_warn: 0.05
 fallback_rate_warn: 0.10
 quota_warn_pct: 80
+model_error_rate_warn: 0.15   # one model's share of failed calls; needs model_error_min_calls calls to count
+model_error_min_calls: 5
+avg_input_tokens_warn: 2500   # average input tokens per turn
 default_time_range: 24h
 # Attribute and field names that carry customer or document text; dropped when store_content is false.
 content_keys: [input, output, message, text, message_text, masked_text, query, query_original, query_used, args, detail, summary, ocr_text, vlm_text, field_table]

@@ -8,7 +8,7 @@ import { obsGet } from './obsApi.js';
 export const ObsContext = createContext(null);
 export const useObs = () => useContext(ObsContext);
 
-const FILTER_KEYS = ['session_id', 'model', 'tool', 'status'];
+const FILTER_KEYS = ['session_id', 'model', 'tool', 'status', 'outcome', 'intent', 'reason'];
 
 /**
  * The shared filters live in the URL (?range=24h&model=...&live=1) so every view can be linked, reloaded and
@@ -51,7 +51,7 @@ export function useObsPages(path) {
     queryKey: ['obs', 'pages', path, token, filters.key], initialPageParam: undefined, refetchInterval: refetch(filters),
     queryFn: ({ pageParam }) => obsGet(token, path, { ...filters.api(), limit: ui.obs.page_size, cursor: pageParam }),
     getNextPageParam: last => last.next_cursor || undefined,
-    select: data => ({ items: data.pages.flatMap(page => page.items), meta: data.pages[0].meta }),
+    select: data => ({ items: data.pages.flatMap(page => page.items), meta: data.pages[0].meta, catalog: data.pages[0].catalog }),
   });
 }
 

@@ -112,6 +112,26 @@ test('files-only send keeps the card, opens it and survives reload', async () =>
   await expect(page.getByTestId('user-message').last().getByTestId('attachment')).toBeVisible();
 });
 
+test('a partly read file says why, and Retry appears only where trying again can help', async () => {
+  await page.locator('input[type=file]').setInputFiles({ name: 'partial-note.txt', mimeType: 'text/plain', buffer: Buffer.from('Fictional bank browser fixture, read in part.') });
+  const card = page.getByTestId('attachment').filter({ hasText: 'partial-note.txt' });
+  await expect(card).toBeVisible();
+  const attachments = () => page.evaluate(async () => (await (await fetch('/api/session', { headers: { 'x-client-id': sessionStorage.getItem('client_id') } })).json()).attachments);
+  await expect.poll(async () => (await attachments()).some(item => item.name === 'partial-note.txt')).toBeTruthy();
+  const id = (await attachments()).find(item => item.name === 'partial-note.txt').id;
+  await page.request.post(`/fixture/partial/${id}`);
+  await expect(card.getByText(ui.partial, { exact: true })).toBeVisible({ timeout: 20_000 });
+  await card.getByText(ui.why, { exact: true }).click();
+  await expect(card).toContainText('The image reader');
+  await expect(card).toContainText('page 1');
+  await shoot('chat-file-why');
+  await card.getByRole('button', { name: ui.retry_file }).click();
+  await expect(card.getByRole('button', { name: ui.retry_file })).toHaveCount(0);
+  await expect(card.getByText(ui.why, { exact: true })).toHaveCount(0);
+  await page.request.post(`/fixture/ready/${id}`);
+  await page.getByRole('button', { name: ui.remove_file.replace('{name}', 'partial-note.txt') }).click();
+});
+
 test('login, OTP note, balance and flow options behave as before', async () => {
   await say('my balance 9000000001 000000000001');
   await expect(page.getByText(ui.otp_note, { exact: true })).toBeVisible();

@@ -92,3 +92,5 @@ Free-tier limits and model names change. Treat every number in `config/settings.
 20. Token discipline: prompts and tool descriptions stay within the budget in config. Do not add instructions to a prompt without removing about the same amount. History keeps only user and final assistant text. Each call role has a max output token limit in config.
 21. Customer-facing text never contains internal wording (tool names, "no processed documents", error classes). Messages come from messages.yaml.
 22. A turn that touches account data checks the verified session in code at execution time, not only through tool visibility.
+
+Demo exception: observability file previews of customer uploads may be stored as uploaded (config previews.customer_uploads: original). They live only in git-ignored data/obs_files and expire. Rule 7 still applies to everything the app itself stores.

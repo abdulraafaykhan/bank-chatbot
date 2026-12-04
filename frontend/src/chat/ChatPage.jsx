@@ -16,7 +16,7 @@ const statusFor = message => ui.status_hints.find(hint => new RegExp(hint.match,
 
 export function ChatPage() {
   const chat = useChat();
-  const { session, turns, busy, pending, ended, blocked, loadFailed, preview, setPreview, event, send, attach, start, open } = chat;
+  const { session, turns, busy, pending, ended, blocked, loadFailed, preview, setPreview, event, send, attach, start, open, retryFile } = chat;
   const [source, setSource] = useState(null), [dragging, setDragging] = useState(false);
   const bottom = useRef(), depth = useRef(0);
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [turns, busy, pending, ended]);
@@ -50,7 +50,7 @@ export function ChatPage() {
         {body}
         {session && <div className={styles.log} role="log" aria-label={ui.chat}>
           {turns.map((turn, index) => <div className={styles.turn} key={turn.id}>
-            <UserMessage turn={turn} onOpen={open} onRetry={() => { event('retry'); send(turn.message, turn.attachments, turn, turn.action); }} />
+            <UserMessage turn={turn} onOpen={open} onFileRetry={retryFile} onRetry={() => { event('retry'); send(turn.message, turn.attachments, turn, turn.action); }} />
             {turn.response && <AssistantMessage turn={turn} latest={!turns.slice(index + 1).some(item => item.response)} chosen={turns[index + 1]?.message}
               onEvent={event} onOption={send} onAction={action => send(action.label, [], null, action.id)} onSource={(item, n) => { event('source_open', { n }); setSource({ item, n }); }} />}
           </div>)}

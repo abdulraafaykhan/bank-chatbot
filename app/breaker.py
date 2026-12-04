@@ -6,6 +6,7 @@ from threading import Lock
 
 from app.config import get_settings
 from app.log import log
+from app.reasons import note
 
 
 class ModelBusy(RuntimeError):
@@ -101,4 +102,4 @@ class ModelHealth:
             self.cooling[model] = self.clock() + seconds
             self.bad[model] = 0
         with log.span('LLM', 'model cooldown', type='cooldown', model=model, http_status=status, seconds=round(seconds, 1), why=why):
-            pass
+            note('rate_limited' if status == 429 else 'circuit_open', model=model, seconds=round(seconds, 1))

@@ -325,3 +325,105 @@ test.describe('b) sessions and trace detail', () => {
     await shoot(page, 'obs-b-traces-empty');
   });
 });
+
+// ---------------------------------------------------------------- e) explanations: reasons, Why panel, feature health
+
+test.describe('e) explanations', () => {
+  test('overview shows decline reasons, partial-upload reasons and Feature health', async ({ page }) => {
+    await openObs(page);
+    await expect(page.getByRole('heading', { name: ui.obs.decline_reasons_title })).toBeVisible();
+    const reasons = page.getByRole('list', { name: ui.obs.decline_reasons_title });
+    await expect(reasons.getByRole('link').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: ui.obs.partial_reasons_title })).toBeVisible();
+    await expect(page.getByRole('list', { name: ui.obs.partial_reasons_title }).getByRole('link').first()).toBeVisible();
+    const health = page.getByRole('table', { name: ui.obs.feature_health });
+    await expect(health).toBeVisible();
+    await expect(health).toContainText('knowledge');
+    await expect(health.getByRole('columnheader', { name: ui.obs.col_avg_in })).toBeVisible();
+    await shoot(page, 'obs-e-overview-reasons');
+    await reasons.getByRole('link').first().click();
+    await expect(page).toHaveURL(/\/observability\/traces\?.*reason=/);
+  });
+
+  test('traces list has Outcome and Reasons columns and filters by outcome, intent and reason', async ({ page }) => {
+    await openObs(page);
+    await goto(page, 2);
+    const table = page.getByRole('table', { name: ui.obs.pages[2] });
+    await expect(table.getByRole('columnheader', { name: ui.obs.col_outcome })).toBeVisible();
+    await expect(table.getByRole('columnheader', { name: ui.obs.col_reasons })).toBeVisible();
+    await page.getByLabel(ui.obs.filter_outcome, { exact: true }).selectOption('declined');
+    await expect(page).toHaveURL(/outcome=declined/);
+    await expect(table.locator('tbody tr').first()).toContainText('declined');
+    await page.getByLabel(ui.obs.filter_intent, { exact: true }).selectOption('knowledge');
+    await page.getByLabel(ui.obs.filter_reason, { exact: true }).selectOption('no_match');
+    await expect(page).toHaveURL(/reason=no_match/);
+    await expect(table.locator('tbody tr').first()).toContainText('no_match');
+    await shoot(page, 'obs-e-traces');
+  });
+
+  test('a declined trace explains why, links the reason to its span and marks the waterfall', async ({ page }) => {
+    await openObs(page);
+    await goto(page, 2);
+    await page.getByLabel(ui.obs.filter_reason, { exact: true }).selectOption('no_match');
+    await page.getByRole('table', { name: ui.obs.pages[2] }).locator('tbody tr').first().getByRole('link').click();
+    const why = page.getByTestId('why');
+    await expect(why).toContainText('no_match');
+    await expect(why).toContainText('Nothing in the bank');
+    await why.getByRole('button', { name: new RegExp(ui.obs.why_open_span) }).first().click();
+    await expect(page.getByRole('complementary', { name: ui.obs.span_panel })).toContainText('no_good_match');
+    await expect(page.locator('[data-marker="decline"]').first()).toBeVisible();
+    // Key events (on by default) hide database and quota spans; "show all spans" brings them back.
+    const rows = page.getByRole('list', { name: ui.obs.tab_spans }).getByRole('button');
+    await expect(page.getByLabel(ui.obs.key_events)).toBeChecked();
+    const key = await rows.count();
+    // The switches are controlled by the URL, so click and wait for the state instead of asserting at once.
+    await page.getByLabel(ui.obs.show_all_spans).click();
+    await expect(page.getByLabel(ui.obs.show_all_spans)).toBeChecked();
+    await expect.poll(() => rows.count()).toBeGreaterThan(key);
+    await page.getByLabel(ui.obs.key_events).click();
+    await expect(page.getByLabel(ui.obs.key_events)).toBeChecked();
+    await expect.poll(() => rows.count()).toBe(key);
+    await shoot(page, 'obs-e-trace-why');
+  });
+
+  test('a fallback trace marks the 429, the cooldown and the fallback in the waterfall', async ({ page }) => {
+    await openObs(page);
+    await goto(page, 2);
+    await page.getByLabel(ui.obs.filter_reason, { exact: true }).selectOption('model_fallback');
+    await page.getByRole('table', { name: ui.obs.pages[2] }).locator('tbody tr').first().getByRole('link').click();
+    await expect(page.getByTestId('why')).toContainText('rate_limited');
+    for (const kind of ['429', 'cooldown', 'fallback']) await expect(page.locator(`[data-marker="${kind}"]`).first()).toBeVisible();
+    await shoot(page, 'obs-e-trace-fallback');
+  });
+
+  test('a number-check failure marks the verify span with the failing numbers', async ({ page }) => {
+    await openObs(page);
+    await goto(page, 2);
+    await page.getByLabel(ui.obs.filter_reason, { exact: true }).selectOption('number_check_failed');
+    await page.getByRole('table', { name: ui.obs.pages[2] }).locator('tbody tr').first().getByRole('link').click();
+    await expect(page.locator('[data-marker="number_check"]').first()).toContainText('99.9');
+  });
+
+  test('LLM page shows failure causes, the cooldown timeline, token components and tokens by path', async ({ page }) => {
+    await openObs(page);
+    await goto(page, 3);
+    await expect(page.getByRole('heading', { name: ui.obs.error_causes_title })).toBeVisible();
+    await expect(page.getByText(/Rate limited/).first()).toBeVisible();
+    await expect(page.getByRole('list', { name: ui.obs.cooldown_title })).toBeVisible();
+    await expect(page.getByRole('heading', { name: ui.obs.components_title })).toBeVisible();
+    await expect(page.locator('.recharts-bar-rectangle').first()).toBeVisible();
+    const paths = page.getByRole('list', { name: ui.obs.path_tokens_title });
+    for (const key of ['path_code_only', 'path_knowledge', 'path_agent', 'path_upload']) await expect(paths).toContainText(ui.obs[key]);
+    await shoot(page, 'obs-e-llm');
+  });
+
+  test('Ingestion page lists partial files with their reasons and a retry marker', async ({ page }) => {
+    await openObs(page);
+    await goto(page, 6);
+    const table = page.getByRole('table', { name: ui.obs.partial_files_title });
+    await expect(table).toBeVisible();
+    await expect(table).toContainText(ui.obs.retryable);
+    await expect(table).toContainText(ui.obs.not_retryable);
+    await shoot(page, 'obs-e-ingestion');
+  });
+});

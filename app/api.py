@@ -59,7 +59,7 @@ class API:
         for path, method, endpoint in [
             ("/session", "POST", self.session), ("/session", "GET", self.restore), ("/session/release", "POST", self.release),
             ("/chat", "POST", self.turn), ("/upload", "POST", self.upload),
-            ("/upload/{attachment_id}", "GET", self.status), ("/upload/{attachment_id}", "DELETE", self.delete),
+            ("/upload/{attachment_id}", "GET", self.status), ("/upload/{attachment_id}", "DELETE", self.delete), ("/upload/{attachment_id}/retry", "POST", self.retry),
             ("/files/{attachment_id}", "GET", self.file), ("/ui-event", "POST", self.event),
         ]:
             self.router.add_api_route(path, endpoint, methods=[method])
@@ -213,6 +213,15 @@ class API:
     def status(self, attachment_id: str, request: Request):
         session = self.owned(request)
         return self.attachment(session["session_id"], attachment_id)
+
+    def retry(self, attachment_id: str, request: Request):
+        """Retry only the failed image reads of a file whose status_reason says trying again can help."""
+        session = self.owned(request, touch=True)
+        self.attachment(session["session_id"], attachment_id)
+        try:
+            return self.uploads.retry(session["session_id"], attachment_id)
+        except ValueError:
+            raise APIError("not_retryable", "not_retryable", 409) from None
 
     def delete(self, attachment_id: str, request: Request):
         session = self.owned(request)

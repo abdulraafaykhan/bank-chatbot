@@ -23,3 +23,4 @@
 .diff { font-family: var(--font-mono); font-size: var(--text-xs); }
 @media (max-width: 700px) { .split, .compare { grid-template-columns: minmax(0, 1fr); } }
 .linkButton { padding: 0; border: 0; background: transparent; color: var(--color-link); text-decoration: underline; text-underline-offset: 2px; font-size: var(--text-sm); }
+.filterRow { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 220px)); gap: var(--space-3); margin-bottom: var(--space-3); }

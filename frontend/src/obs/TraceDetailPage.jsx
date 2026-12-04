@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import ui from '../../../config/ui.json';
 import { Badge, StatusPill } from '../components/Badge.jsx';
+import { Button } from '../components/Button.jsx';
 import { Card } from '../components/Card.jsx';
 import { Select } from '../components/Form.jsx';
 import { JsonViewer } from '../components/JsonViewer.jsx';
@@ -20,6 +21,26 @@ function Meter({ label, used, limit }) {
     <span className={styles.track} aria-hidden="true"><i className={over ? styles.over : undefined} style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} /></span>
     {over && <Badge tone="warning">{ui.obs.limit_reached}</Badge>}
   </div>;
+}
+
+const TONE = { danger: 'danger', warning: 'warning', info: 'info' };
+const label = (text, values) => Object.entries(values).reduce((out, [key, value]) => out.replace(`{${key}}`, value), text);
+
+/** The reasons for this trace's outcome in plain English; each one opens the span that caused it. */
+function WhyPanel({ why, onOpen }) {
+  const items = why.items || [];
+  return <Card title={ui.obs.why_title} aria-label={ui.obs.why_title} data-testid="why">
+    <div className={styles.badges}>
+      {why.outcome && <Badge tone={['declined', 'unsupported', 'error'].includes(why.outcome) ? 'warning' : 'success'}>{ui.obs.why_outcome}: {why.outcome}</Badge>}
+      {why.intent && <Badge>{ui.obs.why_intent}: {why.intent}</Badge>}
+    </div>
+    {why.outcome_sentence && <p className={styles.hint}>{why.outcome_sentence}</p>}
+    {items.length === 0 ? <p className={styles.hint}>{ui.obs.why_none}</p> : <ul className={styles.why}>{items.map((item, index) => <li key={`${item.code}-${index}`}>
+      <Badge tone={TONE[item.severity] || 'neutral'}>{item.code}</Badge>
+      <span className={styles.whySentence}>{item.sentence}{item.where ? ` (${item.where})` : ''}{item.detail && Object.keys(item.detail).length ? ` · ${Object.values(item.detail).flat().join(', ')}` : ''}</span>
+      {item.span_id ? <Button size="sm" onClick={() => onOpen(item.span_id)}>{ui.obs.why_open_span}{item.span_name ? `: ${item.span_name}` : ''}</Button> : <span className={styles.hint}>{ui.obs.why_no_span}</span>}
+    </li>)}</ul>}
+  </Card>;
 }
 
 function SpanPanel({ span }) {
@@ -43,13 +64,18 @@ export function TraceDetailPage() {
   const { id } = useParams(), { filters } = useObs();
   const [params, setParams] = useSearchParams();
   const query = useObsDetail(`/traces/${id}`);
-  const type = params.get('type') || '', tab = params.get('tab') || 'spans', selected = params.get('span') || '';
+  const type = params.get('type') || '', tab = params.get('tab') || 'spans', selected = params.get('span') || '', all = params.get('all') === '1';
   const update = updates => setParams(old => { const next = new URLSearchParams(old); for (const [key, value] of Object.entries(updates)) (value ? next.set(key, value) : next.delete(key)); return next; }, { replace: true });
   const spans = query.data?.spans || [];
   const types = useMemo(() => [...new Set(spans.map(span => span.type))].sort(), [spans]);
   return <Boundary query={query}>{data => {
     const { trace, limits } = data;
-    const shown = data.spans.filter(span => !type || span.type === type);
+    // Key events hide the database and quota bookkeeping spans; "show all spans" brings them back.
+    const quiet = span => span.type === 'db' || /quota/i.test(span.name);
+    const shown = data.spans.filter(span => (!type || span.type === type) && (all || !quiet(span)));
+    const hidden = data.spans.length - data.spans.filter(span => !quiet(span)).length;
+    const marks = {};
+    for (const marker of data.markers || []) (marks[marker.span_id] ||= []).push({ ...marker, label: ui.obs['marker_' + marker.kind] || marker.kind, detail: marker.kind === 'number_check' && marker.detail ? `${ui.obs.marker_numbers} ${marker.detail}` : marker.detail });
     const chosen = data.spans.find(span => span.span_id === selected);
     const summary = [
       [ui.obs.col_time, time(trace.started_at)], [ui.obs.col_duration, ms(trace.duration_ms)], [ui.obs.col_kind, trace.kind], [ui.obs.col_path, trace.path || '–'], [ui.obs.col_auth, trace.auth_state || '–'],
@@ -61,9 +87,14 @@ export function TraceDetailPage() {
     const tabs = [
       { id: 'conversation', label: ui.obs.tab_conversation, content: data.conversation.length ? <div className={styles.chat}>{data.conversation.map(message => <div key={message.role} className={`${styles.message} ${styles[message.role]}`}><span>{message.role === 'user' ? ui.you : ui.assistant_name}</span><p>{message.text}</p></div>)}</div> : <p className={styles.hint}>{ui.obs.conversation_empty}</p> },
       { id: 'spans', label: ui.obs.tab_spans, count: data.spans.length, content: <>
+        <div className={styles.toggles}>
+          <label className={styles.toggle}><input type="checkbox" role="switch" checked={!all} onChange={() => update({ all: all ? '' : '1' })} />{ui.obs.key_events}</label>
+          <label className={styles.toggle}><input type="checkbox" role="switch" checked={all} onChange={() => update({ all: all ? '' : '1' })} />{ui.obs.show_all_spans}</label>
+          {!all && hidden > 0 && <span className={styles.hint}>{label(ui.obs.spans_hidden, { n: hidden })}</span>}
+        </div>
         <div className={styles.filter}><Select label={ui.obs.span_type} value={type} onChange={event => update({ type: event.target.value })} options={[{ value: '', label: ui.obs.all_types }, ...types.map(value => ({ value, label: value }))]} /></div>
         <div className={styles.split}>
-          <Waterfall spans={shown} total={trace.duration_ms} selected={selected} onSelect={span => update({ span: span.span_id })} />
+          <Waterfall spans={shown} total={trace.duration_ms} selected={selected} markers={marks} onSelect={span => update({ span: span.span_id })} />
           <SpanPanel span={chosen} />
         </div></> },
       { id: 'log', label: ui.obs.tab_log, count: data.events.length, content: <LogViewer events={data.events} /> },
@@ -79,9 +110,11 @@ export function TraceDetailPage() {
         <h2>{ui.obs.trace} <code>{trace.trace_id}</code> <StatusPill status={trace.status} /> <DemoBadge show={trace.seeded} /></h2>
         {trace.session_id && <Link to={`/observability/sessions/${trace.session_id}`}>{ui.obs.session}: <code>{trace.session_id.slice(0, 12)}</code>{trace.turn_index ? ` · ${ui.obs.turn} ${trace.turn_index}` : ''}</Link>}
         {trace.error_summary && <p className={styles.errorLine}>{trace.error_summary}</p>}
+        {trace.outcome && <Badge tone={['declined', 'unsupported', 'error'].includes(trace.outcome) ? 'warning' : 'success'}>{trace.outcome}</Badge>}{trace.intent && <Badge>{trace.intent}</Badge>}
         {trace.fallback_used && <Badge tone="warning">{ui.obs.fallback_used}</Badge>}
         {trace.limits_hit.map(limit => <Badge key={limit} tone="warning">{limit}</Badge>)}
       </header>
+      <WhyPanel why={data.why} onOpen={span => update({ tab: 'spans', span, all: '' })} />
       <Card>
         <dl className={styles.summary}>{summary.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         <div className={styles.meters}><Meter label={ui.obs.steps} used={limits.reasoning_steps.used} limit={limits.reasoning_steps.limit} /><Meter label={ui.obs.tool_calls} used={limits.tool_calls.used} limit={limits.tool_calls.limit} /></div>

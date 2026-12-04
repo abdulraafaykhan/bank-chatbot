@@ -12,7 +12,7 @@ import styles from './Composer.module.css';
  * It is disabled only after the server has ended the chat.
  */
 export function Composer({ chat }) {
-  const { session, text, setText, pending, error, blocked, ended, limits, event, send, attach, remove, open, start } = chat;
+  const { session, text, setText, pending, error, blocked, ended, limits, event, send, attach, remove, open, retryFile, start } = chat;
   const picker = useRef(), field = useRef();
   const waiting = pending.some(card => !['Ready', 'Partial'].includes(card.status));
   useEffect(() => {
@@ -32,7 +32,7 @@ export function Composer({ chat }) {
         <button type="button" onClick={() => remove(card)} aria-label={`${ui.delete} ${card.name}`}>{ui.delete}</button>
       </li>)}</ul>
     </details>}
-    <AttachmentCards cards={pending} removable onOpen={open} onRemove={remove} />
+    <AttachmentCards cards={pending} removable onOpen={open} onRemove={remove} onRetry={retryFile} />
     {waiting && <p role="status" className={styles.hint}>{pending.some(card => card.kind === 'image') ? ui.reading_image : ui.processing}</p>}
     <form className={styles.form} onSubmit={event_ => { event_.preventDefault(); send(); }}>
       <input ref={picker} type="file" multiple accept={limits?.allowed_extensions.map(ext => `.${ext}`).join(',')} hidden onChange={e => { attach(Array.from(e.target.files)); e.target.value = ''; }} />

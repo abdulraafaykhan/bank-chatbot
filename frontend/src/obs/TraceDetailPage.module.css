@@ -28,4 +28,10 @@
 .assistant { background: var(--color-surface); }
 .tools { display: flex; flex-direction: column; gap: var(--space-3); }
 .tools h3 { font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.why { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-3) 0 0; padding: 0; list-style: none; }
+.why li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
+.whySentence { flex: 1 1 260px; min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.toggles { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-3); }
+.toggle { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.toggle input { width: 16px; height: 16px; accent-color: var(--color-accent); }
 @media (max-width: 1100px) { .split { grid-template-columns: minmax(0, 1fr); } .panel { position: static; max-height: none; } }

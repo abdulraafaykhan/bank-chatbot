@@ -11,13 +11,13 @@ import styles from './Message.module.css';
 const stamp = value => (value ? new Date(value).toLocaleString() : '');
 
 /** Right-aligned customer bubble. The sent message and its file cards stay visible even when the request fails. */
-export function UserMessage({ turn, onOpen, onRetry }) {
+export function UserMessage({ turn, onOpen, onRetry, onFileRetry }) {
   return <article className={styles.user} data-testid="user-message">
     <Tooltip label={ui.message_actions.replace('{time}', stamp(turn.created_at))}>
       <div className={styles.bubble}>
         {turn.message && <p>{turn.message}</p>}
         {turn.queued && <small className={styles.queued}>{ui.queued}</small>}
-        <AttachmentCards cards={turn.attachments || []} onOpen={onOpen} />
+        <AttachmentCards cards={turn.attachments || []} onOpen={onOpen} onRetry={onFileRetry} />
       </div>
     </Tooltip>
     {/* An ended chat is explained once by the page-level notice, so only retryable failures show here. */}
