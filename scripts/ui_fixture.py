@@ -41,7 +41,7 @@ app = create_app(chat=Chat(store, llm=BrowserLLM(), embeddings=FakeLLM()), check
 # Observability pages read the seed_traces data from the same in-memory store; the token is fixture-only.
 get_settings().secrets.admin_token = SecretStr('fixture-token')
 seed = Seeder().run()
-for name, rows in (('obs_traces', seed.traces), ('obs_spans', seed.spans), ('obs_events', seed.events), ('obs_sessions', seed.sessions), ('obs_config_snapshots', seed.snapshot_docs())):
+for name, rows in (('obs_traces', seed.traces), ('obs_spans', seed.spans), ('obs_events', seed.events), ('obs_sessions', seed.sessions), ('obs_config_snapshots', seed.snapshot_docs()), ('obs_documents', seed.documents)):
     store.data[name] = rows
 app.dependency_overrides[obs_api.get_store] = lambda: store
 

@@ -166,7 +166,8 @@ test.describe('d) ingestion, ocr, funnels, errors, security, system', () => {
     await expect(page.getByRole('table', { name: ui.obs.compare_table })).toBeVisible();
     await expect(page.locator('img')).toHaveCount(0);
     await shoot(page, 'obs-d-ocr');
-    await page.getByRole('button', { name: ui.obs.show_texts }).first().click();
+    // A comparison the models agreed on, with one value settled by a re-read.
+    await page.getByRole('table', { name: ui.obs.compare_table }).locator('tbody tr').filter({ has: page.getByText(ui.obs.agree, { exact: true }) }).getByRole('button', { name: ui.obs.show_texts }).first().click();
     const panel = page.getByRole('dialog', { name: ui.obs.compare_title });
     await expect(panel.getByRole('heading', { name: ui.obs.field_table })).toBeVisible();
     await expect(panel.getByRole('table', { name: ui.obs.field_table })).toContainText(ui.obs.resolved_reread);
@@ -176,7 +177,7 @@ test.describe('d) ingestion, ocr, funnels, errors, security, system', () => {
     await expect(panel.getByRole('heading', { name: new RegExp('^' + ui.obs.ocr_text) })).toBeVisible();
     await expect(panel.getByRole('heading', { name: new RegExp('^' + ui.obs.vlm_text) })).toBeVisible();
     await expect(panel.locator('pre').first()).toContainText('Tenure');
-    await expect(panel).toContainText('1200 × 800');
+    await expect(panel).toContainText(/900 × \d+/);
     await shoot(page, 'obs-d-ocr-compare');
   });
 
@@ -230,6 +231,8 @@ test.describe('d) ingestion, ocr, funnels, errors, security, system', () => {
     ];
     for (const [index, pattern, body, title] of empties) {
       await goto(page, index);
+      // A refresh while the first load is still in flight joins it, so wait until the page has its data before stubbing.
+      await expect(page.locator('[aria-busy=true]')).toHaveCount(0);
       await stub(page, pattern, body);
       await page.getByRole('button', { name: ui.obs.refresh }).click();
       await expect(page.getByRole('heading', { name: title })).toBeVisible();

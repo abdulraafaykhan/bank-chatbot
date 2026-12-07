@@ -8,3 +8,4 @@ data/
 .ruff_cache/
 frontend/dist/
 *.egg-info/
+data/obs_files/

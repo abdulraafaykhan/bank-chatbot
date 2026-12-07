@@ -4,6 +4,7 @@ import math
 import re
 from decimal import Decimal, InvalidOperation
 
+from app import locations
 from app.config import get_settings
 from app.ingest.models import digest, utcnow
 from app.log import mask_text
@@ -60,7 +61,7 @@ def chunk_elements(elements, document: dict):
     if document.get("expires_at"):
         base["expires_at"] = document["expires_at"]
 
-    def child(text, element, section_id, kind):
+    def child(text, element, section_id, kind, where):
         text = mask_text(text)
         chunks.append(
             {
@@ -86,10 +87,12 @@ def chunk_elements(elements, document: dict):
                 "confidence": element.confidence,
                 "needs_review": element.needs_review,
                 "review_flags": element.flags,
+                "location": where,
             }
         )
 
     for element in elements:
+        where = locations.for_element(element, document)
         prefix = f"{document['title']} > {element.section or document['title']} > Page {element.page}\n"
         header = ""
         if element.type == "table":
@@ -105,6 +108,7 @@ def chunk_elements(elements, document: dict):
             body = str(element.content)
         if not body.strip():
             continue
+        parent_rows = 0
         parent_budget = max(1, cfg["parent_max_tokens"] - tokens(prefix))
         parent_parts = (
             _table_parts(lines, header, parent_budget)
@@ -116,9 +120,14 @@ def chunk_elements(elements, document: dict):
                 "sec_"
                 + digest(f"{document['doc_id']}|{len(sections)}|{parent_body}")[:24]
             )
+            # A table part knows which data rows it holds (1 is the first row under the header), so a hit can point at them.
+            first = parent_rows
+            count = max(0, len(parent_body.splitlines()) - 1) if header else 0
+            parent_rows += count
             sections.append(
                 {
                     **base,
+                    "location": {**where, "rows": [first + 1, first + count]} if count else where,
                     "section_id": section_id,
                     "section_path": element.section,
                     "page_start": element.page,
@@ -148,7 +157,9 @@ def chunk_elements(elements, document: dict):
                     else 0,
                 )
             )
+            child_row = first
             for part in child_parts:
+                rows_here = max(0, len(part.splitlines()) - 1) if header else 0
                 child(
                     prefix + part if header else prefix + extra + part,
                     element,
@@ -158,9 +169,11 @@ def chunk_elements(elements, document: dict):
                     else "image_text"
                     if element.source_method in {"ocr", "vlm"}
                     else "prose",
+                    {**where, "rows": [child_row + 1, child_row + rows_here]} if rows_here else where,
                 )
+                child_row += rows_here
         if element.type == "table":
-            for row in element.content["rows"]:
+            for row_number, row in enumerate(element.content["rows"], 1):
                 row_line = " | ".join(
                     "[unreadable]" if value is None else str(value) for value in row
                 )
@@ -182,7 +195,7 @@ def chunk_elements(elements, document: dict):
                 for part in _split(
                     sentence, max(1, cfg["row_max_tokens"] - tokens(prefix))
                 ):
-                    child(prefix + part, element, section_id, "table_row")
+                    child(prefix + part, element, section_id, "table_row", {**where, "rows": [row_number, row_number]})
     return sections, chunks
 
 

@@ -268,6 +268,7 @@ class ImageCascade:
         cfg = get_settings()
         with Image.open(io.BytesIO(blob)) as original:
             image = original.convert("RGB")
+        size = list(image.size)
         # Container extraction may encode identical PDF/PPTX pixels differently.
         key = digest(f"{image.size}|".encode() + image.tobytes())
         query = {"image_hash": key, "owner_key": owner_key}
@@ -499,6 +500,7 @@ class ImageCascade:
         log.upload_details(source=source)
         result["cache_version"] = settings["cache_version"]
         result['extraction_id'] = extraction_id
+        result['size'] = size
         raw_structured = response.get('raw_structured', response.get('structured'))
         if isinstance(raw_structured, dict) and isinstance(raw_structured.get('rows'), list):
             comparison = compare_extraction(raw_structured, result.get('structured'), blocks, result['method'] == 'vlm')
@@ -507,8 +509,8 @@ class ImageCascade:
         if result['method'] == 'vlm':
             with log.span('OCR', 'compare with VLM', type='vlm_compare', crop_type=result['classification'], agrees_with_ocr={'agree': True, 'disagree': False}.get(comparison['status'])):
                 log.attrs(extraction_id=extraction_id, model=response.get('model'), width=image.width, height=image.height, ocr_text=mask_text(text), vlm_text=mask_text(response.get('raw_text', response.get('text', ''))), ocr_chars=len(text), vlm_chars=len(response.get('text', '')), compare_status=comparison['status'], agreed_count=comparison['agreed_count'], disagreed_count=comparison['disagreed_count'], flags=result['flags'], image_hash=key[:8],
-                          field_table=[{name: item[name] for name in ('field', 'ocr', 'vlm', 'match', 'resolved_by')} for item in comparison['fields']])
-        record = {**query, 'extraction_id': extraction_id, 'doc_id': doc_id, 'namespace': namespace or ('bank' if owner_key == 'bank' else 'user'), 'filename': filename, 'page': page, 'bbox': bbox, 'kind': result['classification'] if result['classification'] in {'table', 'form', 'screenshot', 'paragraph', 'handwriting'} else 'screenshot', 'ocr': {'ran': bool(blocks), 'avg_confidence': sum(float(block[2]) for block in blocks) / len(blocks) if blocks else 0, 'text': mask_text(text), 'blocks': [{'text': mask_text(block[1]), 'conf': float(block[2]), 'bbox': np.asarray(block[0]).tolist()} for block in blocks]}, 'vlm': {'ran': result['method'] == 'vlm', 'why_ran': why_ran, 'model': response.get('model', getattr(cfg.models, f'vlm_{mode}')) if response else None, 'text': mask_text(response.get('raw_text', response.get('text', ''))), 'structured': result.get('structured'), 'confidence': result['confidence'] if result['method'] == 'vlm' else None,
+                          doc_id=doc_id, page=page, field_table=[{name: item[name] for name in ('field', 'ocr', 'vlm', 'match', 'resolved_by')} for item in comparison['fields']])
+        record = {**query, 'extraction_id': extraction_id, 'doc_id': doc_id, 'namespace': namespace or ('bank' if owner_key == 'bank' else 'user'), 'filename': filename, 'page': page, 'bbox': bbox, 'kind': result['classification'] if result['classification'] in {'table', 'form', 'screenshot', 'paragraph', 'handwriting'} else 'screenshot', 'ocr': {'ran': bool(blocks), 'size': size, 'avg_confidence': sum(float(block[2]) for block in blocks) / len(blocks) if blocks else 0, 'text': mask_text(text), 'blocks': [{'text': mask_text(block[1]), 'conf': float(block[2]), 'bbox': np.asarray(block[0]).tolist()} for block in blocks]}, 'vlm': {'ran': result['method'] == 'vlm', 'why_ran': why_ran, 'model': response.get('model', getattr(cfg.models, f'vlm_{mode}')) if response else None, 'text': mask_text(response.get('raw_text', response.get('text', ''))), 'structured': result.get('structured'), 'confidence': result['confidence'] if result['method'] == 'vlm' else None,
                                               # What the model claimed about itself: kept to debug it, never used for selection or display.
                                               'reported_confidence': reported_confidence(raw_structured, fields) if result['method'] == 'vlm' else None}, 'compare': comparison, 'selected_source': source if source in {'ocr', 'vlm'} else 'none', 'selected_reason': 'VLM selected; OCR validation flags retained' if source == 'vlm' and result['flags'] else 'VLM selected; OCR verifies numbers' if source == 'vlm' else 'Local OCR selected' if source == 'ocr' else 'Decorative image skipped', 'flags': result['flags'], 'needs_review': result['needs_review'], "result": result, "created_at": utcnow(), 'expires_at': None}
         if owner_key != "bank":

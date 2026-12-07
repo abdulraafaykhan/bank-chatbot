@@ -6,6 +6,7 @@ import re
 from datetime import timedelta
 from pathlib import Path
 
+from app import previews
 from app.config import ROOT, get_settings
 from app.ingest.chunking import chunk_elements, rate_records
 from app.ingest.embeddings import Embeddings
@@ -36,6 +37,29 @@ def image_notes(flags):
     notes = list(dict.fromkeys(notes))
     shown = get_settings().knowledge["retrieval"]["max_notes"]
     return notes if len(notes) <= shown else [*notes[:shown], messages["notes_more"].format(count=len(notes) - shown)]
+
+
+def image_elements(element, result):
+    """The table or text elements an image becomes once it has been read; nothing when it held no readable text."""
+    structured = result.get("structured")
+    common = {
+        "page": element.page,
+        "section": element.section,
+        "bbox": element.bbox,
+        "source_method": result["method"],
+        "confidence": result["confidence"],
+        "needs_review": result["needs_review"],
+        "flags": result["flags"],
+        "extraction_id": result.get('extraction_id'),
+    }
+    if structured and isinstance(structured.get("rows"), list):
+        found = [Element(type="table", content=structured, **common)]
+        if structured.get("notes"):
+            found.append(Element(type="text", content="\n".join(structured["notes"]), **common))
+        return found
+    if result["text"] and "unreadable_image" not in result["flags"]:
+        return [Element(type="text", content=result["text"], **common)]
+    return []
 
 
 def describe(detail):
@@ -206,33 +230,7 @@ class Pipeline:
                     # A page that is only a picture and could not be read is missing text; a problem with a picture inside a page of text is not.
                     if not embedded and "unreadable_image" in result["flags"]:
                         unreadable_pages.add(element.page)
-                    structured = result.get("structured")
-                    common = {
-                        "page": element.page,
-                        "section": element.section,
-                        "bbox": element.bbox,
-                        "source_method": result["method"],
-                        "confidence": result["confidence"],
-                        "needs_review": result["needs_review"],
-                        "flags": result["flags"],
-                        "extraction_id": result.get('extraction_id'),
-                    }
-                    if structured and isinstance(structured.get("rows"), list):
-                        resolved.append(
-                            Element(type="table", content=structured, **common)
-                        )
-                        if structured.get("notes"):
-                            resolved.append(
-                                Element(
-                                    type="text",
-                                    content="\n".join(structured["notes"]),
-                                    **common,
-                                )
-                            )
-                    elif result["text"] and "unreadable_image" not in result["flags"]:
-                        resolved.append(
-                            Element(type="text", content=result["text"], **common)
-                        )
+                    resolved.extend(image_elements(element, result))
                 document.update(
                     pages_total=total,
                     pages_processed=processed,
@@ -314,6 +312,7 @@ class Pipeline:
                 document["status_reason"] = list({(item["code"], item["where"]): item for item in found}.values())
                 document["processing_state"] = "partial" if incomplete else "ready"
                 self.store.put("documents", identity, document)
+                previews.record_document(self.store, document, resolved)
                 job.update(
                     stage="embed", cursor=0, chunks_total=len(chunks), chunks_done=0
                 )

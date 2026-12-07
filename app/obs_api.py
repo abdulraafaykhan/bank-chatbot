@@ -10,8 +10,9 @@ from datetime import datetime, timezone
 from typing import Annotated, Callable
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import JSONResponse, Response
 
-from app import obs_queries
+from app import obs_files, obs_queries, previews
 from app.config import get_settings
 from app.ingest.store import Store
 from app.obs_queries import Filters
@@ -77,6 +78,50 @@ for _path, _function in (
     ('/funnels', obs_queries.funnels), ('/errors', obs_queries.errors), ('/security', obs_queries.security), ('/system', obs_queries.system),
 ):
     _list_route(_path, _function)
+
+
+@router.get('/documents')
+def documents(f: Common, store: StoreDep, owner: Annotated[str | None, Query(pattern='^(customer|bank)$')] = None, type: str | None = None):
+    """The files the system worked on: customer uploads in the time range and every bank document. Filters: owner, type (file extension). See obs_files.documents."""
+    return _run(lambda s, filters: obs_files.documents(s, filters, owner, type), store, f)
+
+
+@router.get('/documents/{doc_id}')
+def document_detail(doc_id: str, store: StoreDep):
+    """One document with its pages and, for images, the OCR blocks and field comparison. See obs_files.document_detail."""
+    found = obs_files.document_detail(store, doc_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail='not found')
+    return found
+
+
+@router.get('/previews/{preview_id}')
+def preview(preview_id: str, store: StoreDep, variant: str = 'page'):
+    """A preview rendered from the stored original: JPEG bytes for pages, slides and images (variant thumb|page|full), JSON for tables and text.
+    The id is looked up in the database; 404 when unknown, 410 when the original is gone ('expired') or was never kept ('off')."""
+    try:
+        kind, body = previews.get_preview(store, preview_id, variant)
+    except previews.PreviewError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc) or 'not found') from None
+    except Exception:
+        raise HTTPException(status_code=422, detail='unreadable') from None
+    headers = {'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff'}
+    return Response(body, media_type='image/jpeg', headers=headers) if kind == 'image' else JSONResponse(body, headers=headers)
+
+
+@router.get('/retrievals')
+def retrievals(f: Common, store: StoreDep, document: str | None = None, location: str | None = None, cited: bool | None = None):
+    """Every retrieved chunk: document, exact location, scores, used and cited, plus top documents, top pages and never-retrieved documents. See obs_files.retrievals."""
+    return _run(lambda s, filters: obs_files.retrievals(s, filters, document, location, cited), store, f)
+
+
+@router.get('/retrievals/{trace_id}')
+def retrieval_detail(trace_id: str, store: StoreDep):
+    """The searches of one trace with each hit's chunk text, location, preview and highlight, and the answer sentences that cite it. See obs_files.retrieval_detail."""
+    found = obs_files.retrieval_detail(store, trace_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail='not found')
+    return found
 
 
 @router.get('/sessions/{session_id}')

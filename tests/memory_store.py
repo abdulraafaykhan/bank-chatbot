@@ -89,7 +89,7 @@ class MemoryStore:
             row = self.one(name, query)
             new = row is None
             if new and not upsert:
-                return SimpleNamespace(modified_count=0)
+                return SimpleNamespace(modified_count=0, matched_count=0)
             row = row or copy.deepcopy(query)
             for operation, fields in update.items():
                 for key, value in fields.items():
@@ -115,7 +115,7 @@ class MemoryStore:
                             ],
                         )
             self.put(name, query, row)
-            return SimpleNamespace(modified_count=1)
+            return SimpleNamespace(modified_count=1, matched_count=0 if new else 1)
 
     def count(self, name, query):
         return len(self.find(name, query))

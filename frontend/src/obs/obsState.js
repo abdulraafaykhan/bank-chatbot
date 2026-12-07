@@ -1,9 +1,9 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import ui from '../../../config/ui.json';
 import { rangeQuery } from '../components/TimeRangePicker.jsx';
-import { obsGet } from './obsApi.js';
+import { obsGet, obsPreview } from './obsApi.js';
 
 export const ObsContext = createContext(null);
 export const useObs = () => useContext(ObsContext);
@@ -45,18 +45,37 @@ export function useObsQuery(path, extra = {}) {
 }
 
 /** Cursor-paginated list: `items` accumulates, fetchNextPage loads more (the server cursor is opaque). */
-export function useObsPages(path) {
+export function useObsPages(path, extra = {}) {
   const { token, filters } = useObs();
   return useInfiniteQuery({
-    queryKey: ['obs', 'pages', path, token, filters.key], initialPageParam: undefined, refetchInterval: refetch(filters),
-    queryFn: ({ pageParam }) => obsGet(token, path, { ...filters.api(), limit: ui.obs.page_size, cursor: pageParam }),
+    queryKey: ['obs', 'pages', path, token, filters.key, extra], initialPageParam: undefined, refetchInterval: refetch(filters),
+    queryFn: ({ pageParam }) => obsGet(token, path, { ...filters.api(), limit: ui.obs.page_size, cursor: pageParam, ...extra }),
     getNextPageParam: last => last.next_cursor || undefined,
-    select: data => ({ items: data.pages.flatMap(page => page.items), meta: data.pages[0].meta, catalog: data.pages[0].catalog }),
+    select: data => ({ items: data.pages.flatMap(page => page.items), meta: data.pages[0].meta, catalog: data.pages[0].catalog, cards: data.pages[0].cards, total: data.pages[0].total }),
   });
 }
 
 /** One record by id (a trace or a session); not affected by the time range or filters. */
 export function useObsDetail(path) {
   const { token } = useObs();
-  return useQuery({ queryKey: ['obs', 'detail', path, token], queryFn: () => obsGet(token, path) });
+  // A missing record (404) is an answer, not a failure to retry.
+  return useQuery({ queryKey: ['obs', 'detail', path, token], queryFn: () => obsGet(token, path), retry: (count, error) => error.status !== 404 && count < 2 });
+}
+
+/**
+ * One preview by id: an image becomes an object URL (revoked when it is replaced or the component goes away), a table or text preview is `data`.
+ * `expired` is true when the stored copy was deleted or never kept; `reason` says which.
+ */
+export function usePreview(previewId, variant = 'page') {
+  const { token } = useObs();
+  const query = useQuery({ queryKey: ['obs', 'preview', previewId, variant, token], enabled: !!previewId, retry: false, staleTime: 300000, queryFn: () => obsPreview(token, previewId, variant) });
+  const blob = query.data?.blob;
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    if (!blob) { setUrl(null); return undefined; }
+    const made = URL.createObjectURL(blob);
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [blob]);
+  return { ...query, url, kind: query.data?.kind === 'image' ? 'image' : query.data?.data?.kind, data: query.data?.data, expired: query.error?.status === 410, reason: query.error?.reason };
 }

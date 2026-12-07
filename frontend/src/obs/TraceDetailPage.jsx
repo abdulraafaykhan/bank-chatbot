@@ -10,6 +10,7 @@ import { LogViewer } from '../components/LogViewer.jsx';
 import { Tabs } from '../components/Tabs.jsx';
 import { Waterfall } from '../components/Waterfall.jsx';
 import { ms, num, time, usd } from './format.js';
+import { DocumentById } from './DocumentViewer.jsx';
 import { Boundary, DemoBadge } from './PageState.jsx';
 import { useObs, useObsDetail } from './obsState.js';
 import styles from './TraceDetailPage.module.css';
@@ -43,13 +44,15 @@ function WhyPanel({ why, onOpen }) {
   </Card>;
 }
 
-function SpanPanel({ span }) {
+function SpanPanel({ span, traceId }) {
   if (!span) return <aside className={styles.panel} aria-label={ui.obs.span_panel}><p className={styles.hint}>{ui.obs.span_select}</p></aside>;
   const { input, output, attrs, error } = span;
   return <aside className={styles.panel} aria-label={ui.obs.span_panel}>
     <h3>{span.name}</h3>
     <div className={styles.badges}><Badge>{span.type}</Badge><StatusPill status={span.status} /><Badge>{ms(span.duration_ms)}</Badge><Badge>+{ms(span.offset_ms)}</Badge><DemoBadge show={span.seeded} />{span.truncated && <Badge tone="warning">{ui.obs.span_truncated}</Badge>}</div>
     {error && <div className={styles.error} role="alert"><strong>{error.type}</strong><p>{error.message}</p></div>}
+    {span.type === 'retrieval' && attrs?.hits?.length > 0 && <p><Link to={`/observability/retrieved?trace=${traceId}&chunk=${attrs.hits[0].chunk}`}>{ui.obs.open_retrieved}</Link></p>}
+    {span.type === 'vlm_compare' && attrs?.doc_id && <p><Link to={`/observability/traces/${traceId}?tab=preview`}>{ui.obs.open_preview}</Link></p>}
     <JsonViewer label={ui.obs.span_attrs} value={attrs || {}} expand={1} />
     {input != null ? <JsonViewer label={ui.obs.span_input} value={input} expand={1} /> : <p className={styles.hint}>{ui.obs.span_no_input}</p>}
     {output != null && <JsonViewer label={ui.obs.span_output} value={output} expand={1} />}
@@ -95,8 +98,9 @@ export function TraceDetailPage() {
         <div className={styles.filter}><Select label={ui.obs.span_type} value={type} onChange={event => update({ type: event.target.value })} options={[{ value: '', label: ui.obs.all_types }, ...types.map(value => ({ value, label: value }))]} /></div>
         <div className={styles.split}>
           <Waterfall spans={shown} total={trace.duration_ms} selected={selected} markers={marks} onSelect={span => update({ span: span.span_id })} />
-          <SpanPanel span={chosen} />
+          <SpanPanel span={chosen} traceId={trace.trace_id} />
         </div></> },
+      ...(trace.docs?.length ? [{ id: 'preview', label: ui.obs.tab_preview, content: <div className={styles.tools}>{trace.docs.map(doc => <DocumentById key={doc} docId={doc} />)}</div> }] : []),
       { id: 'log', label: ui.obs.tab_log, count: data.events.length, content: <LogViewer events={data.events} /> },
       { id: 'tools', label: ui.obs.tab_tools, content: <div className={styles.tools}>
         <p>{ui.obs.tools_reason}: <code>{data.tools_shown.reason || '–'}</code></p>

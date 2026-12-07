@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { Activity, AlertOctagon, Bot, ChevronsLeft, ChevronsRight, FileScan, FileText, Filter, GitBranch, Layers, LayoutDashboard, LogOut, Menu as MenuIcon, MessageSquare, Radio, RefreshCw, Search, Server, ShieldCheck, Users, Wrench } from 'lucide-react';
+import { Activity, AlertOctagon, Bot, ChevronsLeft, ChevronsRight, FileScan, FileSearch, FileText, Filter, FolderOpen, GitBranch, Layers, LayoutDashboard, LogOut, Menu as MenuIcon, MessageSquare, Radio, RefreshCw, Search, Server, ShieldCheck, Users, Wrench } from 'lucide-react';
 import ui from '../../../config/ui.json';
 import { Button, IconButton } from '../components/Button.jsx';
 import { EmptyState } from '../components/Feedback.jsx';
@@ -11,6 +11,7 @@ import { ThemeToggle } from '../components/ThemeToggle.jsx';
 import { TimeRangePicker } from '../components/TimeRangePicker.jsx';
 import { obsGet } from './obsApi.js';
 import { ObsContext, useFilters, useObs } from './obsState.js';
+import { DocumentsPage } from './DocumentsPage.jsx';
 import { ErrorsPage } from './ErrorsPage.jsx';
 import { FunnelsPage } from './FunnelsPage.jsx';
 import { IngestionPage } from './IngestionPage.jsx';
@@ -20,14 +21,15 @@ import { SecurityPage } from './SecurityPage.jsx';
 import { SystemPage } from './SystemPage.jsx';
 import { OverviewPage } from './OverviewPage.jsx';
 import { RagPage } from './RagPage.jsx';
+import { RetrievedPage } from './RetrievedPage.jsx';
 import { SessionDetailPage, SessionsPage } from './SessionsPage.jsx';
 import { ToolsPage } from './ToolsPage.jsx';
 import { TraceDetailPage } from './TraceDetailPage.jsx';
 import { TracesPage } from './TracesPage.jsx';
 import styles from './ObsApp.module.css';
 
-// The 12 pages of docs/08 section 7 (labels in ui.json, same order).
-export const PAGES = [['', LayoutDashboard], ['sessions', Users], ['traces', GitBranch], ['llm', Bot], ['tools', Wrench], ['rag', Search], ['ingestion', Layers], ['ocr', FileScan], ['funnels', Activity], ['errors', AlertOctagon], ['security', ShieldCheck], ['system', Server]];
+// The pages of docs/08 section 7 and 7b (labels in ui.json, same order); the two file pages come last so the earlier positions stay put.
+export const PAGES = [['', LayoutDashboard], ['sessions', Users], ['traces', GitBranch], ['llm', Bot], ['tools', Wrench], ['rag', Search], ['ingestion', Layers], ['ocr', FileScan], ['funnels', Activity], ['errors', AlertOctagon], ['security', ShieldCheck], ['system', Server], ['documents', FolderOpen], ['retrieved', FileSearch]];
 
 function TokenGate({ onToken }) {
   const [value, setValue] = useState(''), [error, setError] = useState(''), [checking, setChecking] = useState(false);
@@ -124,6 +126,8 @@ export function ObsApp() {
             <Route path="errors" element={<ErrorsPage />} />
             <Route path="security" element={<SecurityPage />} />
             <Route path="system" element={<SystemPage />} />
+            <Route path="documents" element={<DocumentsPage />} />
+            <Route path="retrieved" element={<RetrievedPage />} />
             <Route path="traces/:id" element={<TraceDetailPage />} />
             <Route path="*" element={<EmptyState icon={Layers} title={ui.obs.soon_title}>{ui.obs.soon}</EmptyState>} />
           </Routes>

@@ -20,6 +20,8 @@ export async function openObs(page, query = '?range=7d', token = TOKEN) {
 export async function goto(page, index) {
   await page.getByRole('navigation', { name: ui.obs.sidebar }).getByRole('link', { name: ui.obs.pages[index], exact: true }).click();
   await page.waitForLoadState('networkidle');
+  // networkidle is already reached when the page was loaded once, so wait for the skeleton to go; a refresh that stubs an endpoint must not join the first load.
+  await expect(page.locator('[aria-busy=true]')).toHaveCount(0);
 }
 
 /** Screenshot the current screen at 360px and 1280px in light and dark; fail on horizontal page overflow. */

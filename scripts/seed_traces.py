@@ -17,32 +17,25 @@ from app import obs
 from app.config import get_settings
 from app.db import close_db, collection
 from app.reasons import upload_reason
+from scripts.seed_files import SampleFiles, TABLES, remove_files
 
-NAMES = ('obs_traces', 'obs_spans', 'obs_events', 'obs_sessions', 'obs_config_snapshots')
-DOCS = [('doc_savings_faq', 'Savings account FAQ'), ('doc_fees', 'Fees and charges'), ('doc_rates', 'Rate card'), ('doc_loans', 'Loan eligibility'), ('doc_cards', 'Card and cheque policy')]
+NAMES = ('obs_traces', 'obs_spans', 'obs_events', 'obs_sessions', 'obs_config_snapshots', 'obs_documents', 'obs_previews')
+# (question, answer, a phrase of the sample file chunk the answer comes from; see scripts/seed_files.py)
 FAQ = [
-    ('What are the NEFT charges for online transfers?', 'Online NEFT transfers are free up to ₹2,00,000 per transaction [1].'),
-    ('What is the minimum balance for a savings account?', 'The monthly average balance for a savings account is ₹5,000 [1].'),
-    ('How do I report a fraudulent transaction?', 'Call the fraud desk or block the card in the app, then file a complaint within 3 days [1].'),
-    ('What are the age limits for a home loan applicant?', 'Applicants must be between 21 and 65 years old [1].'),
+    ('What are the NEFT charges for online transfers?', 'Online NEFT transfers are free up to ₹2,00,000 per transaction [1].', 'NEFT online'),
+    ('What is the minimum balance for a savings account?', 'The monthly average balance for a savings account is ₹5,000 [1].', 'average balance'),
+    ('How do I report a fraudulent transaction?', 'Call the fraud desk or block the card in the app, then file a complaint within 3 days [1].', 'fraud desk'),
+    ('What are the age limits for a home loan applicant?', 'Applicants must be between 21 and 65 years old [1].', '21 and 65'),
 ]
 RATES = [('What is the fixed deposit rate for 12 months for a general customer?', 'The 12-month fixed deposit rate for general customers is 7.10%, effective 2026-10-01 [1].', 'fixed_deposit', 12)]
 ANON = ['greeting', 'faq', 'rate', 'upload_question', 'upload_show', 'faq', 'emi', 'faq']
 AUTHED = ['greeting', 'faq', 'auth_start', 'otp', 'balance', 'statement', 'chequebook_pages', 'chequebook_delivery', 'chequebook_address', 'chequebook_confirm']
 SPECIAL = ['fallback', 'fallback', 'fallback', 'error', 'slow', 'slow', 'repair', 'limit', 'escalate', 'nomatch', 'numfail', 'unsupported']
 # Sessions that always get these, so every decline reason has rows however the random picks fall.
-FORCED = {1: ['nomatch', 'unsupported', 'fallback'], 2: ['numfail', 'nomatch', 'fallback', 'error'], 4: ['limit', 'nomatch', 'fallback', 'error']}
+FORCED = {1: ['nomatch', 'unsupported', 'fallback'], 2: ['numfail', 'nomatch', 'fallback', 'error'], 4: ['limit', 'nomatch', 'fallback', 'error'], 11: ['error']}
 # Upload problems the demo cycles through; the first entry is a clean upload.
 UPLOAD_CASES = [[], ['vlm_bad_json'], ['numeric_disagreement', 'truncated_table'], ['vlm_rate_limited'], ['page_unreadable'], ['vlm_page_limit'], ['vlm_timeout', 'ocr_low_confidence']]
 START_AT = datetime.now(timezone.utc) - timedelta(days=7)
-OCR_TEXT = 'Tenure General Senior\n12 months 7.10% 7.60%\n24 months 7.25% 7.75%\n36 months 7.30% 7.80%'
-# Per-field table of one comparison: a settled difference (re-read) when the two agree, an unsettled one when they do not.
-FIELD_TABLE = [{'field': 'row 1 / col General', 'ocr': '7.10%', 'vlm': '7.10%', 'match': 'match', 'resolved_by': None},
-               {'field': 'row 1 / col Senior', 'ocr': '7.60%', 'vlm': '7.60%', 'match': 'match', 'resolved_by': None},
-               {'field': 'row 2 / col General', 'ocr': '7.2S%', 'vlm': '7.25%', 'match': 'mismatch', 'resolved_by': 'reread'},
-               {'field': 'row 3 / col Senior', 'ocr': None, 'vlm': '7.80%', 'match': 'vlm_only', 'resolved_by': None}]
-FIELD_TABLE_DISAGREE = [{**FIELD_TABLE[0], 'vlm': '7.40%', 'match': 'mismatch'}, *FIELD_TABLE[1:3]]
-VLM_TEXT = '| Tenure | General | Senior |\n|---|---|---|\n| 12 months | 7.10% | 7.60% |\n| 24 months | 7.25% | 7.75% |\n| 36 months | 7.30% | 7.80% |'
 
 
 class Trace:
@@ -55,7 +48,7 @@ class Trace:
                     'user_message': user, 'assistant_message': reply, 'path': None, 'auth_state': 'ANONYMOUS', 'fallback_used': False, 'reasoning_steps': 0,
                     'limits_hit': [], 'tools_visible': [], 'tools_visible_reason': None, 'citations': None, 'number_check': None, 'flow': None, 'feedback': None,
                     'error_summary': None, 'http_status': 200, 'docs': [], 'filenames': [], 'config_snapshot_id': snapshot, 'seeded': True,
-                    'outcome': None, 'intent': None, 'route': None, 'reason_codes': [], 'reasons': [], 'status_reason': []}
+                    'outcome': None, 'intent': None, 'route': None, 'reason_codes': [], 'reasons': [], 'status_reason': [], 'cited_chunks': []}
         self.doc['request_id'] = self.doc['trace_id'][:6]
 
     def add(self, type, name, area, ms=0.0, *, status='ok', error=None, input=None, output=None, **attrs):
@@ -146,6 +139,8 @@ class Seeder:
         self.chain = [self.cfg.models.agent, *self.cfg.models.agent_fallbacks]
         self.traces, self.spans, self.events, self.sessions = [], [], [], []
         self.uploads = 0
+        self.files = None
+        self.kinds = {}
         self.snapshots = ['cfg_seed_old', 'cfg_seed_new']
 
     def snapshot_for(self, when):
@@ -185,13 +180,29 @@ class Seeder:
             t.doc['limits_hit'] = ['agent.max_tool_calls']
         t.doc['number_check'] = {'passed': True, 'repaired': False}
 
-    def tool(self, t, name):
+    def hits(self, source=None):
+        """Five hits on real sample chunks (document, location, snippet); the one holding `source` comes first with the best score."""
+        rng = self.rng
+        by_doc: dict[str, list] = {}
+        for place in self.files.places:
+            by_doc.setdefault(place['doc_id'], []).append(place)
+        places = [rng.choice(by_doc[doc]) for doc in rng.sample(sorted(by_doc), 5)]
+        first = self.files.find(source) if source else None
+        if first:
+            places = [first, *[place for place in places if place['chunk_id'] != first['chunk_id']][:4]]
+        scores = sorted((round(rng.uniform(0.55, 0.88), 3) for _ in places), reverse=True)
+        return [{'doc': place['doc_id'], 'chunk': place['chunk_id'], 'vector_score': scores[i], 'keyword_score': round(rng.uniform(0.5, 3.0), 3), 'rrf_rank': i + 1, 'used': i < 3,
+                 'document': place['document'], 'location': place['location'], 'snippet': place['snippet']} for i, place in enumerate(places)]
+
+    def tool(self, t, name, source=None, query=None):
         rng = self.rng
         with t.group('tool', name, 'TOOL', tool_name=name, result_summary={'code': 'OK'}, status='ok', envelope_code='OK', attempt=1,
-                     input={'reason': 'lost card'} if name == 'escalate_to_human' else {'query': 'sample'}, output={'ok': True, 'code': 'OK'}):
+                     input={'reason': 'lost card'} if name == 'escalate_to_human' else {'query': 'sample'}, output={'ok': True, 'code': 'OK'}) as tool_span:
             if name == 'search_bank_knowledge':
-                with t.group('retrieval', 'search knowledge', 'RAG', query_original='NEFT charges', query_used='NEFT charges', top_k=5, filters={'namespace': 'bank', 'lifecycle': 'active'}) as span:
-                    hits = [{'doc': DOCS[i % len(DOCS)][0], 'chunk': f'chk_{uuid4().hex[:8]}', 'vector_score': round(rng.uniform(0.55, 0.88), 3), 'keyword_score': round(rng.uniform(0.5, 3.0), 3), 'rrf_rank': i + 1, 'used': i < 3} for i in range(5)]
+                with t.group('retrieval', 'search knowledge', 'RAG', query_original=query or 'NEFT charges', query_used=query or 'NEFT charges', top_k=5, filters={'namespace': 'bank', 'lifecycle': 'active'}) as span:
+                    hits = self.hits(source)
+                    # The [n] a passage had in the model's prompt, as the search tool records it.
+                    tool_span['attrs']['source_numbers'] = {hit['chunk']: number for number, hit in enumerate([hit for hit in hits if hit['used']], 1)}
                     with t.group('embed_batch', 'embed texts', 'EMBED', model=self.cfg.models.embed, input_count=1, cache_hits=rng.choice([0, 1])):
                         t.add('embed', 'provider call', 'EMBED', rng.uniform(120, 340), model=self.cfg.models.embed, tokens_in=rng.randint(6, 20), tokens_out=0, estimated=True, cached=False, cost_usd=0.0, shadow_cost_usd=0.0)
                     t.db('chunks', 'count', 20)
@@ -209,20 +220,20 @@ class Seeder:
                 t.t += rng.uniform(1, 8)
             t.db('audit_log', 'upsert', 22)
 
-    def tool_span(self, t, name):
+    def tool_span(self, t, name, source=None, query=None):
         """Run tool() and return its span, so a reason can point at it."""
         first = len(t.spans)
-        self.tool(t, name)
+        self.tool(t, name, source, query)
         return t.spans[first]
 
     def knowledge_turn(self, t, authed, *, fail_first=False, nomatch=False, numfail=False, error=False, slow=False):
         """Retrieval in code, then one model call with no tools; the shape of the rag_first path."""
         rng = self.rng
         t.doc.update(tools_visible=self.tools(authed), tools_visible_reason=f"auth={'VERIFIED' if authed else 'ANONYMOUS'}; flow=none; uploads=no", auth_state='VERIFIED' if authed else 'ANONYMOUS')
-        question, answer = rng.choice(FAQ)
+        question, answer, source = rng.choice(FAQ)
         reasons, outcome = [], 'answered'
         with t.group('turn', 'chat turn', 'API'):
-            search = self.tool_span(t, 'search_bank_knowledge')
+            search = self.tool_span(t, 'search_bank_knowledge', source, question)
             if nomatch:
                 retrieval = next(span for span in t.spans if span['type'] == 'retrieval' and span['parent_id'] == search['span_id'])
                 retrieval['attrs'].update(no_good_match=True, best_score=0.41, min_score=0.83)
@@ -252,6 +263,10 @@ class Seeder:
         t.doc.update(user_message=question, assistant_message=reply, path='code_only' if nomatch else 'llm',
                      citations=None if nomatch or error else {'used': 1, 'valid': 1, 'invalid': 0}, number_check=None if nomatch or error else {'passed': not numfail, 'repaired': numfail})
         t.spans[0]['attrs']['masked_text'] = question
+        if outcome == 'answered':
+            # The answer cites [1]: the first passage, the one that holds the source phrase.
+            retrieval = next(span for span in t.spans if span['type'] == 'retrieval' and span['parent_id'] == search['span_id'])
+            t.doc['cited_chunks'] = [retrieval['attrs']['hits'][0]['chunk']]
         t.decide(outcome, 'knowledge', 'knowledge', *reasons)
 
     def turn(self, kind, session, when, authed, index):
@@ -276,7 +291,7 @@ class Seeder:
             self.prepass(t, 'question')
             self.knowledge_turn(t, authed, fail_first=kind == 'fallback', nomatch=kind == 'nomatch', numfail=kind == 'numfail', error=kind == 'error', slow=kind == 'slow')
         elif kind == 'limit':
-            question, answer = rng.choice(FAQ)
+            question = rng.choice(FAQ)[0]
             t.doc.update(user_message=question, assistant_message=self.cfg.messages['answers']['limit_reached'], path='llm')
             self.prepass(t, question)
             self.agent_turn(t, authed, ['search_bank_knowledge'], limit=True)
@@ -366,33 +381,47 @@ class Seeder:
     def ingest(self, session, when, *, case=None, doc_id=None, filename=None):
         rng = self.rng
         t = self.new('ingest', session['session_id'], when)
-        doc_id = doc_id or f'doc_{uuid4().hex[:12]}'
+        retry = doc_id is not None
+        if retry:
+            self.files.rows[:] = [row for row in self.files.rows if row['doc_id'] != doc_id]
+        else:
+            doc_id = 'doc_' + uuid4().hex[:24]
+            self.kinds[doc_id] = ('png', 'pdf')[len(self.kinds) % 2]
+        kind = self.kinds[doc_id]
         if case is None:
             case = UPLOAD_CASES[self.uploads % len(UPLOAD_CASES)]
             self.uploads += 1
         failed = rng.random() < 0.15
-        filename = filename or rng.choice(['rates.png', 'statement.pdf', 'offer.pptx'])
+        entries = [upload_reason(code, 'page 1' if code not in {'page_unreadable', 'vlm_page_limit'} else 'page 2') for code in case]
+        # The upload's stored original, its OCR blocks and its field comparisons: what the Preview tab shows.
+        row = self.files.customer(kind, session['session_id'], doc_id, when, entries, filename)
+        filename = row['name']
         t.doc.update(docs=[doc_id], filenames=[filename], auth_state='ANONYMOUS')
-        with t.group('ingest_stage', 'validate', 'INGEST', stage='validate', bytes=rng.randint(40000, 900000)):
+        with t.group('ingest_stage', 'validate', 'INGEST', stage='validate', bytes=row['size']):
             t.t += 12
-        with t.group('ingest_stage', 'parse', 'INGEST', stage='parse', pages=3, pages_processed=3, elements=5, images=2):
-            t.add('parse', 'parse file', 'PARSE', rng.uniform(80, 400), extension='.pdf')
-        for page in (1, 2):
-            with t.group('ingest_stage', 'image', 'INGEST', stage='image', page=page):
+        with t.group('ingest_stage', 'parse', 'INGEST', stage='parse', pages=len(row['pages']), pages_processed=len(row['pages']), elements=len(row['pages']), images=len(row['pages'])):
+            t.add('parse', 'parse file', 'PARSE', rng.uniform(80, 400), extension='.' + kind)
+        for page in row['pages']:
+            item = page['ocr'][0]
+            with t.group('ingest_stage', 'image', 'INGEST', stage='image', page=page['index'] + 1):
                 ocr_ms = rng.uniform(500, 1400)
-                image_hash = uuid4().hex[:8]
-                t.add('ocr', 'RapidOCR', 'OCR', ocr_ms, engine='rapidocr', image_hash=image_hash, width=1200, height=800, chars=rng.randint(200, 1400), avg_confidence=round(rng.uniform(0.82, 0.98), 3), blocks=rng.randint(10, 60))
-                if page == 1:
-                    agrees = rng.random() > 0.3
-                    model = self.cfg.models.vlm_online
-                    t.llm(model, rng.randint(900, 1600), rng.randint(200, 700), rng.uniform(2500, 7000), role='vision', estimated=False)
-                    t.spans[-2]['type'] = 'vlm'
-                    t.add('vlm_compare', 'compare with VLM', 'OCR', 0.5, crop_type='table', agrees_with_ocr=agrees, model=model, ocr_chars=len(OCR_TEXT), vlm_chars=len(VLM_TEXT), compare_status='agree' if agrees else 'disagree', image_hash=image_hash, width=1200, height=800, ocr_text=OCR_TEXT, vlm_text=VLM_TEXT if agrees else VLM_TEXT.replace('7.10%', '7.40%'), field_table=FIELD_TABLE if agrees else FIELD_TABLE_DISAGREE, extraction_id='ext_' + image_hash)
+                image_hash = item['extraction_id'][-8:]
+                t.add('ocr', 'RapidOCR', 'OCR', ocr_ms, engine='rapidocr', image_hash=image_hash, width=item['size'][0], height=item['size'][1], chars=sum(len(block['text']) for block in item['blocks']),
+                      avg_confidence=page['ocr_summary']['avg_confidence'], blocks=len(item['blocks']))
+                agrees = item['compare_status'] == 'agree'
+                model = self.cfg.models.vlm_online
+                table = TABLES[kind][page['index']]
+                t.llm(model, rng.randint(900, 1600), rng.randint(200, 700), rng.uniform(2500, 7000), role='vision', estimated=False)
+                t.spans[-2]['type'] = 'vlm'
+                ocr_text = '\n'.join(block['text'] for block in item['blocks'])
+                vlm_text = '\n'.join(' | '.join(line) for line in table)
+                t.add('vlm_compare', 'compare with VLM', 'OCR', 0.5, crop_type='table', agrees_with_ocr=agrees, model=model, ocr_chars=len(ocr_text), vlm_chars=len(vlm_text), compare_status=item['compare_status'], image_hash=image_hash,
+                      width=item['size'][0], height=item['size'][1], ocr_text=ocr_text, vlm_text=vlm_text, doc_id=doc_id, page=page['index'] + 1,
+                      field_table=[{key: field[key] for key in ('field', 'ocr', 'vlm', 'match', 'resolved_by')} for field in item['fields']], extraction_id=item['extraction_id'])
         with t.group('ingest_stage', 'chunk', 'CHUNK', stage='chunk', chunks=rng.randint(6, 30), sections=4):
             t.t += rng.uniform(5, 40)
         with t.group('ingest_stage', 'embed', 'EMBED', stage='embed', count=12):
             t.add('embed', 'provider call', 'EMBED', rng.uniform(400, 1200), model=self.cfg.models.embed, tokens_in=rng.randint(800, 4000), tokens_out=0, estimated=True, cached=False, cost_usd=0.0, shadow_cost_usd=0.0, input_count=12)
-        entries = [upload_reason(code, 'page 1' if code not in {'page_unreadable', 'vlm_page_limit'} else 'page 2') for code in case]
         with t.group('ingest_stage', 'store', 'INGEST', stage='store', chunks=12, partial_reasons=[entry['message'] for entry in entries]):
             t.db('chunks', 'upsert', 300)
         if entries:
@@ -463,15 +492,23 @@ class Seeder:
         # sanitize makes the price-table keys (they contain dots) legal Mongo field names, as the live writer does.
         return [{**obs.sanitize(old), 'created_at': START_AT, 'seeded': True}, {**obs.sanitize(new), 'created_at': START_AT + timedelta(days=3.5), 'seeded': True}]
 
+    @property
+    def documents(self):
+        """The obs_documents rows: bank samples of every previewable type, customer uploads and one whose original has expired."""
+        return self.files.rows
+
     def run(self):
+        self.files = SampleFiles(self.rng, START_AT)
         for number in range(12):
             self.session(number)
         self.script(START_AT + timedelta(hours=1))
         self.script(START_AT + timedelta(days=3.6))
+        self.files.expired(self.sessions[0]['session_id'], START_AT + timedelta(days=1))
         return self
 
 
 def clear() -> dict:
+    remove_files(list(collection('obs_documents').find({'seeded': True}, {'doc_id': 1, 'owner': 1})))
     return {name: collection(name).delete_many({'seeded': True}).deleted_count for name in NAMES}
 
 
@@ -485,7 +522,7 @@ def main() -> None:
         if options.clear:
             return
         seed = Seeder().run()
-        batches = {'obs_traces': seed.traces, 'obs_spans': seed.spans, 'obs_events': seed.events, 'obs_sessions': seed.sessions, 'obs_config_snapshots': seed.snapshot_docs()}
+        batches = {'obs_traces': seed.traces, 'obs_spans': seed.spans, 'obs_events': seed.events, 'obs_sessions': seed.sessions, 'obs_config_snapshots': seed.snapshot_docs(), 'obs_documents': seed.documents}
         for name, rows in batches.items():
             for start in range(0, len(rows), 500):
                 collection(name).insert_many(rows[start:start + 500], ordered=False)

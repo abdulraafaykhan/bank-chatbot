@@ -28,7 +28,7 @@ test('observability: token gate and every page', async ({ page }) => {
   await audit(page, 'token gate');
   await openObs(page);
   await audit(page, 'overview');
-  for (const [index, name] of [[1, 'sessions'], [2, 'traces'], [3, 'llm'], [4, 'tools'], [5, 'rag'], [6, 'ingestion'], [7, 'ocr'], [8, 'funnels'], [9, 'errors'], [10, 'security'], [11, 'system']]) {
+  for (const [index, name] of [[1, 'sessions'], [2, 'traces'], [3, 'llm'], [4, 'tools'], [5, 'rag'], [6, 'ingestion'], [7, 'ocr'], [8, 'funnels'], [9, 'errors'], [10, 'security'], [11, 'system'], [12, 'documents'], [13, 'retrieved']]) {
     await goto(page, index);
     await expect(page.getByRole('heading', { level: 1, name: ui.obs.pages[index] })).toBeVisible();
     await page.waitForTimeout(600);

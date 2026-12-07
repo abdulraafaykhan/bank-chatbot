@@ -28,6 +28,8 @@ PAGES = {
     '/api/obs/rag': {'meta', 'retrieval', 'score_distribution', 'top_docs', 'never_retrieved', 'weak_queries', 'recent_searches', 'citations', 'lookup_rate'},
     '/api/obs/ingestion': {'meta', 'jobs', 'stage_timings', 'failures', 'stuck', 'uploads'},
     '/api/obs/ocr': {'meta', 'ocr', 'vlm', 'agreement_rate', 'comparisons', 'text_available'},
+    '/api/obs/documents': {'meta', 'items', 'next_cursor'},
+    '/api/obs/retrievals': {'meta', 'items', 'next_cursor', 'total', 'cards'},
     '/api/obs/funnels': {'meta', 'auth', 'flows', 'escalations'},
     '/api/obs/errors': {'meta', 'items', 'next_cursor'},
     '/api/obs/security': {'meta', 'content_available', 'checked', 'checks'},
@@ -39,7 +41,7 @@ PAGES = {
 def seeded():
     seed = Seeder().run()
     store = MemoryStore()
-    for name, rows in (('obs_traces', seed.traces), ('obs_spans', seed.spans), ('obs_events', seed.events), ('obs_sessions', seed.sessions), ('obs_config_snapshots', seed.snapshot_docs())):
+    for name, rows in (('obs_traces', seed.traces), ('obs_spans', seed.spans), ('obs_events', seed.events), ('obs_sessions', seed.sessions), ('obs_config_snapshots', seed.snapshot_docs()), ('obs_documents', seed.documents)):
         store.data[name] = rows
     return SimpleNamespace(store=store, seed=seed)
 
@@ -197,7 +199,8 @@ def test_llm_page(client, seeded):
     total = len(spans(seeded, 'llm')) + len(spans(seeded, 'vlm'))
     assert sum(m['calls'] for m in body['models']) == total
     assert body['fallback_matrix'] and {'from', 'to', 'count'} == set(body['fallback_matrix'][0])
-    assert body['fallback_chains'] and body['fallback_chains'][0]['answered_by']
+    # The newest chain may be one where every model failed (answered_by null); some chain was answered.
+    assert body['fallback_chains'] and any(chain['answered_by'] for chain in body['fallback_chains'])
     assert {'p50', 'p95', 'p99'} <= set(body['models'][0]['latency_ms']) and 'ttft_ms' not in body['models'][0]
     assert any(m['errors_by_type'] for m in body['models']) and {r['kind'] for r in body['quota_headroom']} == {'llm', 'embed', 'vlm'}
     assert body['tokens']['reported']['calls'] > 0

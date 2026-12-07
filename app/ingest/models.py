@@ -29,6 +29,8 @@ class Element(BaseModel):
     needs_review: bool = False
     flags: list[str] = Field(default_factory=list)
     extraction_id: str | None = None
+    # Set by a parser that knows more than the page: the lines of a text file, the path inside a JSON file.
+    location: dict | None = None
 
 
 class DocumentMeta(BaseModel):

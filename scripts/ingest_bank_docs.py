@@ -9,12 +9,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from rich.progress import track
 
-from app import obs
+from app import obs, previews
 from app.config import ROOT
 from app.db import close_db
+from app.ingest.chunking import chunk_elements
 from app.ingest.facts import ingest_facts
-from app.ingest.models import DocumentMeta
-from app.ingest.pipeline import Pipeline
+from app.ingest.models import DocumentMeta, digest
+from app.ingest.parsers import parse_file
+from app.ingest.pipeline import Pipeline, image_elements
+from app.ingest.store import Store
 from app.log import log
 
 
@@ -61,14 +64,60 @@ def ingest_bank_docs(*, defer_embeddings=False):
     return results
 
 
+def relocate(store=None):
+    """Give chunks and sections ingested before locations existed their location, and write the obs_documents rows. Nothing is re-embedded:
+    each file is parsed again, its images are taken from the stored extractions, and the chunker (whose ids depend only on the text) says where
+    every chunk came from. A document whose chunks cannot all be matched keeps the location derived from its page and section."""
+    store = store or Store()
+    folder = ROOT / "data/bank_docs"
+    paths = [folder / entry["filename"] for entry in json.loads((folder / "manifest.json").read_text())]
+    paths += [path for path in [ROOT / "data/generated/facts.md"] if path.exists()]
+    report = []
+    for path in paths:
+        document = store.one("documents", {"file_hash": digest(path.read_bytes()), "owner_key": "bank"})
+        if not document:
+            report.append({"filename": path.name, "state": "not ingested"})
+            continue
+        elements, _, _ = parse_file(path)
+        resolved = []
+        for element in elements:
+            if element.type != "image":
+                resolved.append(element)
+                continue
+            read = store.one("extractions", {"doc_id": document["doc_id"], "owner_key": "bank", "page": element.page, "bbox": element.bbox})
+            resolved.extend(image_elements(element, read["result"]) if read else [])
+        sections, chunks = chunk_elements(resolved, document)
+        matched = 0
+        for name, key, rows in (("chunks", "chunk_id", chunks), ("sections", "section_id", sections)):
+            for row in rows:
+                done = store.patch(name, {key: row[key]}, {"$set": {"location": row["location"]}})
+                matched += done.matched_count if name == "chunks" else 0
+        # What could not be matched (a picture whose stored extraction is gone) gets the page or slide it is on.
+        derived = 0
+        for name, key, page_key in (("chunks", "chunk_id", "page"), ("sections", "section_id", "page_start")):
+            for row in store.find(name, {"doc_id": document["doc_id"], "location": {"$exists": False}}, projection={key: 1, page_key: 1}):
+                number = row.get(page_key) or 1
+                place = {"kind": "slide", "slide": number} if document["mime"] == "pptx" else {"kind": "page", "page": number}
+                store.patch(name, {key: row[key]}, {"$set": {"location": place}})
+                derived += name == "chunks"
+        previews.record_document(store, document, resolved)
+        report.append({"filename": path.name, "chunks": store.count("chunks", {"doc_id": document["doc_id"]}), "located_exactly": matched, "located_by_page": derived})
+        log.step("INGEST", "locations added", **report[-1])
+    return report
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--defer-embeddings", action="store_true")
+    parser.add_argument("--relocate", action="store_true", help="add locations to already ingested chunks and write the dashboard document rows; re-embeds nothing")
     options = parser.parse_args()
     try:
         # One script trace per run (docs/08 section 1); the queue is drained before the Mongo client closes.
-        with log.request("script:ingest_bank_docs"):
-            ingest_bank_docs(defer_embeddings=options.defer_embeddings)
+        with log.request("script:relocate_bank_docs" if options.relocate else "script:ingest_bank_docs"):
+            if options.relocate:
+                print(json.dumps(relocate(), indent=2))
+            else:
+                ingest_bank_docs(defer_embeddings=options.defer_embeddings)
     finally:
         obs.writer.flush()
         close_db()

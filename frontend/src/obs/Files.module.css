@@ -1,0 +1,70 @@
+/* File previews, the OCR check view, the document viewer and the retrieved-documents drawer. Every value is a token. */
+.frame { position: relative; display: block; max-width: 100%; line-height: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; background: var(--color-surface-sunken); }
+.image { display: block; width: 100%; height: auto; }
+.box { position: absolute; padding: 0; border: 2px solid currentColor; border-radius: 2px; background: color-mix(in srgb, currentColor 10%, transparent); cursor: pointer; }
+.box:hover { background: color-mix(in srgb, currentColor 28%, transparent); }
+.high { color: var(--color-success); }
+.mid { color: var(--color-warning); }
+.low { color: var(--color-danger); }
+.selected { outline: 3px solid var(--color-accent); outline-offset: 1px; z-index: 2; background: color-mix(in srgb, currentColor 30%, transparent); }
+.fieldBox { position: absolute; z-index: 3; border: 3px dashed var(--color-info); border-radius: 2px; background: color-mix(in srgb, var(--color-info) 18%, transparent); pointer-events: none; }
+.rect { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--color-warning) 35%, transparent); outline: 1px solid var(--color-warning); pointer-events: none; }
+
+.check { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 110px), 1fr)); gap: var(--space-3); margin: 0; }
+.stats dt { font-size: var(--text-xs); color: var(--color-text-faint); text-transform: uppercase; letter-spacing: 0.04em; }
+.stats dd { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.toggle { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.legend { display: inline-flex; flex-wrap: wrap; gap: var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+.legend span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.legend i { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-radius: 2px; }
+.picked { padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-sunken); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.picked strong { font-family: var(--font-mono); }
+.reasons { margin: 0; padding-left: var(--space-4); font-size: var(--text-sm); display: flex; flex-direction: column; gap: var(--space-1); }
+
+.fields { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.fields th { text-align: left; padding: var(--space-1) var(--space-2); font-size: var(--text-xs); color: var(--color-text-faint); border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+.fields td { padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--color-border); vertical-align: top; overflow-wrap: anywhere; }
+.fields .on td { background: var(--color-accent-soft); }
+.fieldButton { padding: 0; border: 0; background: transparent; color: var(--color-link); text-align: left; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.fieldsScroll { overflow-x: auto; max-width: 100%; }
+.blockList { margin: var(--space-2) 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-1); max-height: 220px; overflow: auto; }
+.blockList button { display: inline-flex; gap: var(--space-2); align-items: center; padding: 2px var(--space-1); border: 0; background: transparent; color: var(--color-text); font: inherit; font-size: var(--text-xs); text-align: left; cursor: pointer; }
+
+.viewer { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.viewHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.viewHead h3 { margin: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
+.strip { display: flex; gap: var(--space-2); overflow-x: auto; padding: var(--space-1) var(--space-1) var(--space-2); }
+.thumb { position: relative; flex: 0 0 auto; width: 104px; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-1); border: 2px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-xs); cursor: pointer; text-align: center; }
+.thumb[aria-current='true'] { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.thumbText { min-height: 40px; display: flex; align-items: center; justify-content: center; overflow-wrap: anywhere; }
+.flagMark { position: absolute; top: 2px; right: 2px; display: inline-flex; padding: 1px; border-radius: var(--radius-full); background: var(--color-warning-soft); color: var(--color-warning); }
+.viewBody { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.extracted { margin: 0; padding: var(--space-3); max-height: 420px; overflow: auto; background: var(--color-surface-sunken); border: 1px solid var(--color-border); border-radius: var(--radius-md); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sectionTitle { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+
+.scrollBox { position: relative; max-height: 460px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.lines { margin: 0; padding: var(--space-1) 0; font-family: var(--font-mono); font-size: var(--text-xs); }
+.line { display: grid; grid-template-columns: 5ch minmax(0, 1fr); gap: var(--space-2); padding: 0 var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.no { text-align: right; color: var(--color-text-faint); user-select: none; }
+.hit { background: var(--color-warning-soft); }
+.sheet { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.sheet th, .sheet td { padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--color-border); text-align: left; overflow-wrap: anywhere; }
+.sheet th { position: sticky; top: 0; background: var(--color-surface-sunken); font-size: var(--text-xs); }
+.sheet .rowNo { color: var(--color-text-faint); text-align: right; font-variant-numeric: tabular-nums; }
+
+.chunk { margin: 0; padding: var(--space-3); border-left: 3px solid var(--color-warning); background: var(--color-warning-soft); border-radius: var(--radius-sm); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sentences { margin: 0; padding-left: var(--space-4); display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-4); }
+.pageList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.pageList li { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
+
+.lightbox { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: var(--space-4); background: var(--color-overlay); }
+.lightboxPanel { display: flex; flex-direction: column; width: min(1400px, 100%); max-height: 100%; background: var(--color-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-2); }
+.lightboxPanel header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-border); }
+.lightboxPanel h2 { margin: 0; font-size: var(--text-lg); }
+.lightboxBody { padding: var(--space-4); overflow: auto; }
+
+@media (max-width: 900px) { .check, .viewBody { grid-template-columns: minmax(0, 1fr); } }

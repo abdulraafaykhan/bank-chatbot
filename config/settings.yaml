@@ -78,7 +78,7 @@ uploads:
   vlm_pages_per_session: 10
   user_chunks_total: 5000
   expiry_hours: 24
-  allowed_extensions: [pdf, pptx, docx, xlsx, csv, md, txt, png, jpg, jpeg, webp]
+  allowed_extensions: [pdf, pptx, docx, xlsx, csv, md, txt, json, png, jpg, jpeg, webp]
 
 quotas:                       # per Pacific day; CONFIRM real numbers in AI Studio
   llm_requests_per_day: 1000

@@ -7,10 +7,11 @@ from time import perf_counter
 
 from pydantic import BaseModel, Field
 
+from app import locations
 from app.config import get_settings
 from app.ingest.embeddings import Embeddings
 from app.ingest.store import Store
-from app.log import log, traced
+from app.log import log, mask_text, traced
 from app.llm import QuotaExceeded
 
 
@@ -232,7 +233,8 @@ def search_knowledge(
         embed_ms=round(embed_ms, 2), vector_ms=round(vector_ms, 2), keyword_ms=round(keyword_ms, 2),
         fuse_ms=round(fuse_ms, 2), no_good_match=low, best_score=round(best, 4), min_score=min_score, best_keyword_score=round(best_keyword, 4), keyword_min_score=min_keyword,
         hits=[
-            {"doc": row["doc_id"], "chunk": row["chunk_id"], "vector_score": vector_scores.get(row["chunk_id"]), "keyword_score": keyword_scores.get(row["chunk_id"]), "rrf_rank": rank, "used": row["chunk_id"] in used_ids}
+            {"doc": row["doc_id"], "chunk": row["chunk_id"], "vector_score": vector_scores.get(row["chunk_id"]), "keyword_score": keyword_scores.get(row["chunk_id"]), "rrf_rank": rank, "used": row["chunk_id"] in used_ids,
+             "document": row.get("filename") or row.get("doc_title"), "location": locations.of_chunk(row), "snippet": _snippet(row)}
             for rank, row in enumerate(merged[: cfg.observability.max_hits], 1)
         ],
     )
@@ -248,6 +250,13 @@ def search_knowledge(
         no_good_match=low,
     )
     return envelope("OK", {"items": [] if low else items, "no_good_match": low})
+
+
+def _snippet(row):
+    """The start of the chunk's own text (not its "title > section > Page n" line), masked, for the dashboard."""
+    first, _, rest = row["text"].partition("\n")
+    body = rest if rest and " > " in first else row["text"]
+    return mask_text(body.strip())[: get_settings().observability.previews["snippet_chars"]]
 
 
 def _words(text):

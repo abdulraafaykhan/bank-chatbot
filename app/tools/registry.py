@@ -180,6 +180,8 @@ class BoundTool(BaseTool):
                 # The bare passage stays in code so a failed check can show it to the customer; only the wrapped text goes to a model.
                 item['body'] = item['text']
                 item['text'] = get_settings().conversation['agent']['source_wrapper'].format(**item)
+            # Which chunk got which [n], so the dashboard can tell which retrieved chunks the answer cited.
+            log.attrs(source_numbers={item['chunk_id']: item['n'] for item in result.get('data', {}).get('items', [])})
         event_id = uuid4().hex
         registry.store.put('audit_log', {'event_id': event_id}, {'event_id': event_id, 'session_id': registry.session['session_id'], 'tool': self.name, 'args': mask_text(json.dumps(arguments or {}, default=str)), 'code': result['code'], 'created_at': utcnow(), 'expires_at': utcnow() + timedelta(days=get_settings().retention['audit_log_days'])})
         # Address PINs are valid stored delivery data, but never leave the code boundary.

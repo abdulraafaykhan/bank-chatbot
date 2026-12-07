@@ -748,7 +748,7 @@ def ocr(store, f: Filters) -> dict:
     """{meta, ocr, vlm, comparisons}
 
     ocr: {calls, latency_ms, avg_chars, avg_confidence, empty_rate (chars == 0)}. vlm: {calls, errors, latency_ms, tokens_in, tokens_out, usage_share (vlm calls / ocr calls)}.
-    comparisons: [{trace_id, span_id, at, crop_type, agrees_with_ocr (true/false/null), compare_status, model, ocr_chars, vlm_chars, extraction_id, image_hash,
+    comparisons: [{trace_id, span_id, at, crop_type, agrees_with_ocr (true/false/null), compare_status, model, ocr_chars, vlm_chars, extraction_id, doc_id, page (the stored file and page: GET /documents/{doc_id} holds its image and OCR boxes), image_hash,
     width, height, ocr_text, vlm_text, field_table}] newest first (max 100) with agreement_rate. field_table is the per-field comparison
     [{field, ocr, vlm, match (match, mismatch, ocr_only, vlm_only, unreadable), resolved_by (reread, vlm_single or null)}]. No image is stored; the texts and the table are null and text_available false when content storage is off.
     """
@@ -767,7 +767,7 @@ def ocr(store, f: Filters) -> dict:
         'vlm': {'calls': len(vlm), 'errors': sum(r['status'] == 'error' for r in vlm), 'latency_ms': pcts([r['duration_ms'] for r in vlm]), 'tokens_in': sum(attrs(r).get('tokens_in', 0) for r in vlm),
                 'tokens_out': sum(attrs(r).get('tokens_out', 0) for r in vlm), 'usage_share': rate(len(vlm), ocr_calls)},
         'agreement_rate': rate(sum(bool(attrs(r)['agrees_with_ocr']) for r in judged), len(judged)),
-        'comparisons': [{'trace_id': r['trace_id'], 'span_id': r['span_id'], 'at': iso(r['started_at']), **{key: attrs(r).get(key) for key in ('crop_type', 'agrees_with_ocr', 'compare_status', 'model', 'ocr_chars', 'vlm_chars', 'extraction_id', 'image_hash', 'width', 'height', 'ocr_text', 'vlm_text', 'field_table')}, 'seeded': bool(r.get('seeded'))} for r in pairs[:100]],
+        'comparisons': [{'trace_id': r['trace_id'], 'span_id': r['span_id'], 'at': iso(r['started_at']), **{key: attrs(r).get(key) for key in ('crop_type', 'agrees_with_ocr', 'compare_status', 'model', 'ocr_chars', 'vlm_chars', 'extraction_id', 'doc_id', 'page', 'image_hash', 'width', 'height', 'ocr_text', 'vlm_text', 'field_table')}, 'seeded': bool(r.get('seeded'))} for r in pairs[:100]],
         'text_available': q.cfg.store_content,
     }
 

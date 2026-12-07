@@ -579,4 +579,5 @@ class Runner:
         cited = set(re.findall(r'\[(\d+)\]', reply))
         citations = [item for _, result in registry.results for item in result.get('data', {}).get('items', []) if str(item.get('n')) in cited]
         log.step('AGENT', 'final response', chars=len(reply), calls=len(registry.results), cited=len(citations))
+        log.trace(cited_chunks=[item['chunk_id'] for item in citations])
         return {'reply': mask_text(reply), 'citations': citations, 'usage': self.usage}

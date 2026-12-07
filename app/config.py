@@ -108,6 +108,7 @@ class Observability(BaseModel):
     model_error_rate_warn: float = Field(ge=0)
     model_error_min_calls: int = Field(gt=0)
     avg_input_tokens_warn: int = Field(gt=0)
+    previews: dict[str, Any]
     default_time_range: str
     content_keys: list[str]
     query_row_cap: int = Field(gt=0)

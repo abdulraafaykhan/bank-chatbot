@@ -1,6 +1,7 @@
 """Local parsers emit elements without making embedding or vision calls."""
 
 import base64
+import json
 import re
 from pathlib import Path
 
@@ -287,6 +288,24 @@ def _spreadsheet(path: Path, customer: bool):
         book.close()
 
 
+def json_path(parent: str, key) -> str:
+    """$.key, or $['odd key'] when the key is not a plain identifier; list items are $[3]."""
+    if isinstance(key, int):
+        return f"{parent}[{key}]"
+    return f"{parent}.{key}" if re.fullmatch(r"[A-Za-z_]\w*", key) else f"{parent}['{key}']"
+
+
+def _json(path: Path, customer: bool):
+    """One text element per top-level key or list item; the location keeps its JSON path so a hit can say where it came from."""
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    items = list(data.items()) if isinstance(data, dict) else list(enumerate(data)) if isinstance(data, list) else [(None, data)]
+    elements = []
+    for key, value in items:
+        where = "$" if key is None else json_path("$", key)
+        elements.append(Element(type="text", content=f"{where}\n{json.dumps(value, indent=2, ensure_ascii=False)}", page=1, section=where, source_method="text_layer", location={"kind": "json", "path": where}))
+    return elements, 1, 1
+
+
 def parse_file(path: Path, *, customer: bool = False):
     ext = path.suffix.lower()
     with log.span("PARSE", "parse file", extension=ext):
@@ -299,33 +318,24 @@ def parse_file(path: Path, *, customer: bool = False):
                 return _docx(path, customer)
             if ext in {".xlsx", ".csv"}:
                 return _spreadsheet(path, customer)
+            if ext == ".json":
+                return _json(path, customer)
             if ext in {".md", ".txt"}:
-                elements, section, buffer = [], "", []
-                for line in path.read_text(encoding="utf-8-sig").splitlines():
+                elements, section, buffer, start, number = [], "", [], 1, 0
+
+                def flush(end):
+                    # The line numbers are those of the file, so a preview can show the same numbers.
+                    elements.append(Element(type="text", content="\n".join(buffer), page=1, section=section, source_method="text_layer", location={"kind": "lines", "start": start, "end": max(start, end), "section": section}))
+
+                for number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
                     if line.startswith("#"):
                         if buffer:
-                            elements.append(
-                                Element(
-                                    type="text",
-                                    content="\n".join(buffer),
-                                    page=1,
-                                    section=section,
-                                    source_method="text_layer",
-                                )
-                            )
-                        section, buffer = line.lstrip("# "), []
+                            flush(number - 1)
+                        section, buffer, start = line.lstrip("# "), [], number + 1
                     else:
                         buffer.append(line)
                 if buffer:
-                    elements.append(
-                        Element(
-                            type="text",
-                            content="\n".join(buffer),
-                            page=1,
-                            section=section,
-                            source_method="text_layer",
-                        )
-                    )
+                    flush(number)
                 return elements, 1, 1
             return (
                 [

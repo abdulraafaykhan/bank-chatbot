@@ -9,6 +9,7 @@ from threading import Event, Thread
 from time import monotonic
 from uuid import uuid4
 
+from app import previews
 from app.config import ROOT, get_settings
 from app.ingest.models import DocumentMeta, digest, utcnow
 from app.ingest.pipeline import Pipeline
@@ -90,6 +91,9 @@ class UploadService:
             "review_flags": [],
         }
         self.store.put("documents", {"doc_id": doc["doc_id"]}, doc)
+        # A copy for dashboard previews, kept apart from the session files deleted at idle timeout.
+        previews.keep_original(doc["doc_id"], path, ext)
+        previews.record_document(self.store, doc)
         self.store.patch(
             "sessions",
             {"session_id": owner_key},
@@ -162,6 +166,7 @@ class UploadService:
             {"doc_id": document["doc_id"]},
             {"$set": {"attachment": document["attachment"]}},
         )
+        previews.update_status(self.store, document["doc_id"], status, reasons)
         log.step(
             "UPLOAD", "status", attachment=document["attachment"]["id"], status=status
         )
@@ -311,6 +316,12 @@ class UploadService:
             ):
                 cached.unlink(missing_ok=True)
                 counts['cache_files'] = counts.get('cache_files', 0) + 1
+        try:
+            # Preview originals follow their own retention, not the session's.
+            for name, count in previews.cleanup(self.store, now).items():
+                counts['preview_' + name] = count
+        except Exception:
+            pass
         if any(counts.values()):
             log.step('CLEANUP', 'expired session content deleted', why='idle deadline or upload retention reached', **{name: count for name, count in counts.items() if count})
         return len(expired)

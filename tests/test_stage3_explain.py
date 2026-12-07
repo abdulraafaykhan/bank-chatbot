@@ -177,7 +177,7 @@ def test_feature_health_aggregates_per_intent():
 def seeded():
     seed = Seeder().run()
     data = MemoryStore()
-    for name, rows in (('obs_traces', seed.traces), ('obs_spans', seed.spans), ('obs_events', seed.events), ('obs_sessions', seed.sessions), ('obs_config_snapshots', seed.snapshot_docs())):
+    for name, rows in (('obs_traces', seed.traces), ('obs_spans', seed.spans), ('obs_events', seed.events), ('obs_sessions', seed.sessions), ('obs_config_snapshots', seed.snapshot_docs()), ('obs_documents', seed.documents)):
         data.data[name] = rows
     return SimpleNamespace(store=data, seed=seed)
 

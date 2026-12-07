@@ -124,6 +124,17 @@ def obs_indexes() -> dict[str, list[tuple[list[tuple[str, int]], dict]]]:
             ([("session_id", ASCENDING)], {"unique": True}),
             ([("started_at", ASCENDING)], expire),
         ],
+        # No TTL on these two: the cleanup job deletes the files together with the rows (app/previews.py).
+        "obs_documents": [
+            ([("doc_id", ASCENDING)], {"unique": True}),
+            ([("owner", ASCENDING), ("created_at", ASCENDING)], {}),
+            ([("expires_at", ASCENDING)], {}),
+        ],
+        "obs_previews": [
+            ([("preview_id", ASCENDING)], {"unique": True}),
+            ([("doc_id", ASCENDING), ("index", ASCENDING)], {}),
+            ([("expires_at", ASCENDING)], {}),
+        ],
         "obs_config_snapshots": [
             ([("snapshot_id", ASCENDING)], {"unique": True}),
             ([("created_at", ASCENDING)], {}),

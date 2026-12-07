@@ -74,3 +74,36 @@ price_table:
     list_input_usd: 0
     list_output_usd: 0
     context_window: 0
+
+# File previews for the dashboard (docs/08 section 7b). Files live on disk under data/obs_files (git-ignored); MongoDB holds metadata only.
+# Everything here is a local demo with fake data: customer uploads are shown as uploaded. "off" stores no copy and shows the extracted text only.
+previews:
+  customer_uploads: original     # original | off
+  customer_retention_days: 7     # a customer's stored original and its previews are deleted after this
+  max_total_mb: 200              # originals plus cached previews; oldest customer files and cached previews go first
+  max_original_mb: 10            # a larger upload is not copied
+  thumbnail_width: 240
+  thumbnail_quality: 70
+  page_width: 1000               # width of a rendered page, slide or image
+  page_quality: 82
+  full_width: 2000               # the lightbox size
+  pptx_mode: auto                # auto (slide images when LibreOffice is found, else text), libreoffice, text
+  soffice_timeout_seconds: 90
+  table_row_cap: 200             # rows shown for a sheet
+  text_line_cap: 1500            # lines shown for a text file
+  page_text_chars: 6000          # extracted text kept per page (masked) in obs_documents
+  max_blocks: 200                # OCR blocks kept per image
+  snippet_chars: 240             # retrieved-chunk text kept on a retrieval hit
+  max_response_mb: 8             # a preview bigger than this is refused
+  highlight_lines: 8             # lines of a chunk searched for on a rendered PDF page
+  highlight_min_chars: 18
+  text_line_chars: 400           # a longer line of a text preview is cut
+  max_pages: 200                 # pages or slides listed per document
+  bank_dirs: [data/bank_docs, data/generated, data/obs_files/samples]   # bank documents are read from here and never copied
+  sample_dir: data/obs_files/samples   # demo bank files written by scripts/seed_traces.py (bank_dirs reads them)
+  files_dir: data/obs_files
+  soffice_paths:                 # tried after PATH when pptx_mode wants slide images
+    - C:/Program Files/LibreOffice/program/soffice.exe
+    - C:/Program Files (x86)/LibreOffice/program/soffice.exe
+    - /usr/bin/soffice
+    - /Applications/LibreOffice.app/Contents/MacOS/soffice

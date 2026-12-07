@@ -344,5 +344,5 @@ def summarize(fields, blocks, vlm_ran):
     else:
         status = "vlm_only" if sides == {"vlm_only"} else "ocr_only" if sides == {"ocr_only"} else "not_compared"
     public = [{"field": item["field"], "label": mask_text(item["label"] or ""), "type": item["type"], "ocr": mask_text(item["ocr"]) if item["ocr"] else None, "vlm": mask_payload(item["vlm"]),
-               "match": item["match"], "resolved_by": item["resolved_by"], "selected": mask_payload(item["selected"]), "confidence": item["confidence"]} for item in fields]
+               "match": item["match"], "resolved_by": item["resolved_by"], "selected": mask_payload(item["selected"]), "confidence": item["confidence"], "box": item.get("box")} for item in fields]
     return {"status": status, "agreed_count": len(agreed), "disagreed_count": len(unresolved), "resolved_count": sum(bool(item["resolved_by"]) for item in counted), "fields": public}

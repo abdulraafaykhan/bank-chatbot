@@ -363,7 +363,7 @@ def trace_docs(state: dict, kind: str, duration_ms: float, cfg):
         'docs': extra.get('docs', []), 'filenames': extra.get('filenames', []) if store else [],
         'config_snapshot_id': current_snapshot()['snapshot_id'],
         'outcome': extra.get('outcome') or ('error' if trace_kind == 'turn' and status == 'error' else None), 'intent': extra.get('intent'), 'route': extra.get('route'),
-        'reason_codes': reason_codes, 'reasons': sanitize(extra.get('reasons', [])), 'status_reason': status_reason, 'ingest_status': ingest,
+        'reason_codes': reason_codes, 'reasons': sanitize(extra.get('reasons', [])), 'status_reason': status_reason, 'ingest_status': ingest, 'cited_chunks': extra.get('cited_chunks', []),
     }
     return trace, session_update(trace, extra, spans) if session_id else None
 

@@ -5,6 +5,8 @@ import { Badge } from '../components/Badge.jsx';
 import { Card, KpiCard } from '../components/Card.jsx';
 import { DataTable } from '../components/DataTable.jsx';
 import { Drawer } from '../components/Overlay.jsx';
+import { Tabs } from '../components/Tabs.jsx';
+import { OcrView } from './OcrView.jsx';
 import { ms, num, percent, time } from './format.js';
 import { Block, Boundary, DemoBadge } from './PageState.jsx';
 import { useObsQuery } from './obsState.js';
@@ -18,7 +20,7 @@ const MATCH_TONE = { match: 'success', mismatch: 'warning', ocr_only: 'neutral',
 function ComparePanel({ row, textAvailable, onClose }) {
   // A difference the re-read settled is shown as such: the badge keeps the original finding, the next column says who settled it.
   const fields = (row.field_table || []).map((item, index) => ({ ...item, id: index, tone: item.match === 'mismatch' && item.resolved_by ? 'success' : MATCH_TONE[item.match] }));
-  return <Drawer open title={ui.obs.compare_title} onClose={onClose} width="900px">
+  const comparison = <>
     <dl className={styles.facts}>
       <div><dt>{ui.obs.col_image}</dt><dd className={styles.mono}>{row.image_hash || '–'}</dd></div>
       <div><dt>{ui.obs.col_size}</dt><dd>{row.width && row.height ? `${row.width} × ${row.height}` : '–'}</dd></div>
@@ -44,6 +46,9 @@ function ComparePanel({ row, textAvailable, onClose }) {
       </details>
     </> : <p className={styles.hint}>{ui.obs.text_off}</p>}
     <p><Link to={`/observability/traces/${row.trace_id}?tab=spans&span=${row.span_id}`}>{ui.obs.open_trace}</Link></p>
+  </>;
+  return <Drawer open title={ui.obs.compare_title} onClose={onClose} width="1100px">
+    {row.doc_id ? <Tabs label={ui.obs.compare_title} tabs={[{ id: 'compare', label: ui.obs.tab_compare, content: comparison }, { id: 'preview', label: ui.obs.tab_preview, content: <OcrView docId={row.doc_id} pageIndex={(row.page || 1) - 1} extractionId={row.extraction_id} /> }]} /> : comparison}
   </Drawer>;
 }
 
