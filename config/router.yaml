@@ -19,7 +19,7 @@ app_help:
   - {id: file_types, patterns: ['\bfile\s+(types?|formats?)\b', '\bsupported\s+(files?|formats?)\b', '\b(which|what)\b.*\b(files?|formats?)\b.*\b(upload|attach|accept|support|read|send)']}
   - {id: size_limits, patterns: ['\b(max|maximum|biggest|largest|size|limit)\b.*\b(file|upload|attachment)', '\bhow (big|large)\b.*\b(file|upload)', '\bhow many (files|documents|attachments)\b']}
   - {id: how_to_upload, patterns: ['\b(how|where)\b.*\b(upload|attach)', '\bcan i (upload|attach)\b']}
-  - {id: capabilities, patterns: ['\bwhat (can|do) you do\b', '\bhow can you help\b', '\bwhat can i (ask|do)\b', '^help$', '\bwhat are you\b']}
+  - {id: capabilities, patterns: ['\bwhat (can|do) you do\b', '\bhow can you help\b', '\bwhat can you help\b', '\bwhat can i (ask|do)\b', '^help$', '\bwhat are you\b']}
 
 # A message that points at the customer's own upload. Without an upload in the session these never match.
 upload:

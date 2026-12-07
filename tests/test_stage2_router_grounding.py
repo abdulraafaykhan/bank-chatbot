@@ -50,6 +50,11 @@ def test_deterministic_paths_make_no_model_call(store, message, expected):
     assert expected.lower() in result['reply'].lower() and not llm.calls and not result['tools_called']
 
 
+@pytest.mark.parametrize('message', ['what can you help me with', 'what can you do', 'help', 'how can you help me'])
+def test_capabilities_questions_get_the_configured_text_from_code(store, message):
+    llm = no_llm()
+    result = Chat(store, llm=llm).turn(message)
+    assert result['reply'] == MESSAGES['help']['capabilities'] and not llm.calls and not result['tools_called']
 def test_app_help_numbers_come_from_config(store):
     cfg = get_settings()
     reply = Chat(store, llm=no_llm()).turn('what is the maximum file size')['reply']
