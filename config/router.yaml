@@ -1,13 +1,20 @@
 # Code-only routing. app/chat.py runs these steps in this order and the first one that answers wins; no model decides the route.
 # A step that returns nothing passes the message to the next one. A message nothing else claims goes to the knowledge path.
 # Steps: greeting (smalltalk), command (logout), guard (forbidden wording, attachment limits), flow (login code and open request),
-# account_status (balance and card details by keyword, or the login prompt for a guest), unsupported, app_help, upload,
+# flow_start (a request for a cheque book or debit card starts in code, triggers in config/flows/*.yaml), account_status (balance and card details by keyword, or the login prompt for a guest), unsupported, app_help, upload,
 # facts (service options from config/flows), agent (rates, EMI, statements, service requests, escalation), knowledge.
-order: [greeting, command, guard, flow, account_status, unsupported, app_help, upload, facts, agent, knowledge]
+order: [greeting, command, guard, flow, flow_start, account_status, unsupported, app_help, upload, facts, agent, knowledge]
 # rag_first: retrieve in code, then ONE model call with no tools. agent: the older tool loop for every unmatched message.
 knowledge_path: rag_first
 # After these steps an open request still ends the reply with its next question.
-flow_suffix_steps: [account_status, app_help, upload, facts, agent, knowledge]
+# A message with one of these words is a question, a status check or an urgent matter, never a request to start: it goes on to the later steps.
+# Escalation words (agent.escalation) and unsupported requests (config/unsupported.yaml) are skipped as well.
+flow_start:
+  # A message that starts with one of these asks about a service ("can a frozen account request a cheque book"), unless the next word makes it a request ("can i get", "can you give me").
+  question_starts: [can, could, may, does, do, is, are, will, would, should]
+  request_subjects: [i, we, you]
+  not_a_request: [how, what, whats, when, where, why, which, who, know, ask, asking, understand, about, tell, explain, difference, fee, fees, charge, charges, cost, maximum, minimum, limit, status, track, cancel, block, activate, pin, change]
+flow_suffix_steps: [flow_start, account_status, app_help, upload, facts, agent, knowledge]
 
 # A tool run in code (login checked at execution time) when the customer asks only for this.
 account_status:
@@ -35,6 +42,8 @@ upload:
 
 # Questions about service options, answered from config/flows (same text as the generated facts document).
 facts:
+  # While a request is open, a question that starts with one of these (or has a "?") and names no service is about that request ("how many pages can it have").
+  question_starts: [how, what, whats, which, when, where, can, does, do, is, are]
   slot_words:
     pages: [pages, page, leaves, leaf]
     card_type: [type, types]

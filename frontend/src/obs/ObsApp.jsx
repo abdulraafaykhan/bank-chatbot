@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { Activity, AlertOctagon, Bot, ChevronsLeft, ChevronsRight, FileScan, FileSearch, FileText, Filter, FolderOpen, GitBranch, Layers, LayoutDashboard, LogOut, Menu as MenuIcon, MessageSquare, Radio, RefreshCw, Search, Server, ShieldCheck, Users, Wrench } from 'lucide-react';
+import { Activity, AlertOctagon, Bot, ChevronsLeft, ChevronsRight, FileScan, FileSearch, FileText, Filter, FolderOpen, GitBranch, ClipboardCheck, Layers, LayoutDashboard, LogOut, Menu as MenuIcon, MessageSquare, Radio, RefreshCw, Search, Server, ShieldCheck, Users, Wrench } from 'lucide-react';
 import ui from '../../../config/ui.json';
 import { Button, IconButton } from '../components/Button.jsx';
 import { EmptyState } from '../components/Feedback.jsx';
@@ -13,6 +13,7 @@ import { obsGet } from './obsApi.js';
 import { ObsContext, useFilters, useObs } from './obsState.js';
 import { DocumentsPage } from './DocumentsPage.jsx';
 import { ErrorsPage } from './ErrorsPage.jsx';
+import { EvaluationPage } from './EvaluationPage.jsx';
 import { FunnelsPage } from './FunnelsPage.jsx';
 import { IngestionPage } from './IngestionPage.jsx';
 import { LlmPage } from './LlmPage.jsx';
@@ -29,7 +30,7 @@ import { TracesPage } from './TracesPage.jsx';
 import styles from './ObsApp.module.css';
 
 // The pages of docs/08 section 7 and 7b (labels in ui.json, same order); the two file pages come last so the earlier positions stay put.
-export const PAGES = [['', LayoutDashboard], ['sessions', Users], ['traces', GitBranch], ['llm', Bot], ['tools', Wrench], ['rag', Search], ['ingestion', Layers], ['ocr', FileScan], ['funnels', Activity], ['errors', AlertOctagon], ['security', ShieldCheck], ['system', Server], ['documents', FolderOpen], ['retrieved', FileSearch]];
+export const PAGES = [['', LayoutDashboard], ['sessions', Users], ['traces', GitBranch], ['llm', Bot], ['tools', Wrench], ['rag', Search], ['ingestion', Layers], ['ocr', FileScan], ['funnels', Activity], ['errors', AlertOctagon], ['security', ShieldCheck], ['system', Server], ['documents', FolderOpen], ['retrieved', FileSearch], ['evaluation', ClipboardCheck]];
 
 function TokenGate({ onToken }) {
   const [value, setValue] = useState(''), [error, setError] = useState(''), [checking, setChecking] = useState(false);
@@ -70,7 +71,7 @@ function FilterBar({ filters }) {
     <Input label={ui.obs.filter_tool} value={filters.tool} onChange={event => filters.set({ tool: event.target.value.trim() })} />
     <Select label={ui.obs.filter_status} value={filters.status} onChange={event => filters.set({ status: event.target.value })}
       options={[{ value: '', label: ui.obs.status_any }, ...['ok', 'partial', 'error'].map(value => ({ value, label: value }))]} />
-    <Button size="sm" onClick={() => filters.set({ session_id: '', model: '', tool: '', status: '', outcome: '', intent: '', reason: '', from: '', to: '' })}>{ui.obs.clear}</Button>
+    <Button size="sm" onClick={() => filters.set({ session_id: '', model: '', tool: '', status: '', outcome: '', intent: '', reason: '', include_eval: '', from: '', to: '' })}>{ui.obs.clear}</Button>
   </div>;
 }
 
@@ -104,6 +105,7 @@ export function ObsApp() {
             <TimeRangePicker value={filters.range} custom={!!(filters.from && filters.to)} onChange={range => filters.set({ range, from: '', to: '' })} />
             <Button size="sm" icon={Filter} aria-expanded={showFilters} onClick={() => setShowFilters(value => !value)}>{ui.obs.filters}{active ? ` (${active})` : ''}</Button>
             <Button size="sm" icon={Radio} aria-pressed={filters.live} variant={filters.live ? 'primary' : 'secondary'} onClick={() => filters.set({ live: filters.live ? '' : '1' })}>{ui.obs.live}</Button>
+            <Button size="sm" icon={ClipboardCheck} aria-pressed={!!filters.include_eval} variant={filters.include_eval ? 'primary' : 'secondary'} title={ui.obs.eval_traces_hint} onClick={() => filters.set({ include_eval: filters.include_eval ? '' : '1' })}>{ui.obs.eval_traces}</Button>
             <IconButton icon={RefreshCw} label={ui.obs.refresh} onClick={() => client.invalidateQueries({ queryKey: ['obs'] })} />
             <NavLink to="/" className={styles.back}><FileText size={16} aria-hidden="true" />{ui.chat}</NavLink>
             <ThemeToggle />
@@ -128,6 +130,7 @@ export function ObsApp() {
             <Route path="system" element={<SystemPage />} />
             <Route path="documents" element={<DocumentsPage />} />
             <Route path="retrieved" element={<RetrievedPage />} />
+            <Route path="evaluation" element={<EvaluationPage />} />
             <Route path="traces/:id" element={<TraceDetailPage />} />
             <Route path="*" element={<EmptyState icon={Layers} title={ui.obs.soon_title}>{ui.obs.soon}</EmptyState>} />
           </Routes>

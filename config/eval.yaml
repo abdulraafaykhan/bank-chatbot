@@ -1,0 +1,46 @@
+# Settings for the evaluation layer (eval/). Nothing here changes how the bank assistant behaves.
+db_name: harbourline_eval      # the runner refuses any name that does not end with _eval, so it can never touch the demo database
+# The bank's documents are read from this database, read-only, so the eval database needs no search index (Atlas M0 allows very few for the
+# whole cluster). Default: the demo database. The eval run never writes to it and never creates, changes or drops a search index anywhere.
+knowledge_db: harbourline
+knowledge_collections: [chunks, sections, documents, rate_rows, rate_tables]   # read from knowledge_db; the facts document is a row of documents
+repeats: 3                     # how many times a case marked critical runs; the others run once
+concurrency: 1                 # cases in parallel; cases for the same customer never overlap. Keep 1 on free tiers (rate limits)
+budget_usd: 0.50               # per run, 0 = no limit. Counts the bot's calls at list price plus the judge's real spend; at the limit no new
+                               # case starts and the remaining judgments are marked not_judged
+smoke_field: smoke             # case field that marks the quick set
+critical_field: critical       # case field that marks a case that must pass every repeat
+login_otp: "123456"            # the demo OTP: any 6 digits are accepted while features.otp_demo_mode is on
+trace_wait_seconds: 10         # how long to wait for a turn's trace to reach the eval database
+
+# Jev is the judge for the three questions code cannot decide (is a passage relevant, is the evidence enough, is the answer grounded).
+# The key is TYPESAFE_API_KEY in .env or the environment; without it the run still works and judgments are marked not_judged.
+jev:
+  model: jev-1.14.0            # a pinned version: the alias jev-latest moves on new releases and would change judgments (and the cache) silently
+  concurrency: 8               # parallel judge calls inside one case; the published rate limit is far higher, cost is the real limit
+  low_confidence: 0.6          # a judgment below this is flagged for review and counts as neither pass nor fail
+  judge_version: "1"           # part of the cache key: raise it when the questions or options below change
+  price_per_mtok_input_usd: 0.042   # published list price for jev-1.14.0 (input tokens only, output is free). CONFIRM in the TypeSafe console
+  price_per_call_estimate: 0.0002   # used for a call whose response carries no token usage, and by --dry-run
+  max_passages: 6              # passages judged per turn (matches retrieval.max_passages_per_turn)
+  max_question_chars: 500      # input caps: only the text needed is sent, cut to these sizes (Jev takes about 64k tokens per request)
+  max_passage_chars: 3000
+  max_answer_chars: 2000
+  timeout_seconds: 30
+  max_retries: 3
+
+metrics:
+  hit_k: [1, 3, 5]             # Hit@k cut-offs for retrieval
+
+calibration:
+  file: eval/judge_calibration.csv   # 20 judged items with an empty human_label column for you to fill
+  sample_size: 20
+
+# The OCR gold set (scripts/eval_make_slips.py makes the images and truth.json; python -m eval.ocr_run scores them).
+ocr:
+  images_dir: eval/ocr/images
+  truth_file: eval/ocr/truth.json
+  default_limit: 40            # images the cascade reads when --limit is not given: the VLM quota is about 100 calls a day
+  vlm_reserve: 30              # daily VLM calls the run never uses, kept for the demo (the counter it reads is the eval database's own)
+  owner_key: eval_ocr          # extractions are cached under this owner, so a repeat run on the same images costs no VLM calls
+  mode: online                 # the vision chain customer uploads use (images.py: online for customers, ingest for bank documents)

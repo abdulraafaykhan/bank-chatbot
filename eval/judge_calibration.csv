@@ -1,0 +1,69 @@
+﻿item_id,judge,question,evidence,answer,jev_label,jev_confidence,human_label
+97776ac3922647d0,groundedness,how long does cheque book delivery take,"[1] Cheque book and debit card policy > Cheque book leaves > Page 1
+Cheque books are available with 20, 40 or 60 leaves. Delivery normally takes 5 working days.
+---
+[2] Cheque book and debit card policy > Cheque book and debit card policy > Page 1
+Delivery type | Working days
+Cheque book | 5
+Normal debit card | 7
+Emergency debit card | 3
+---
+[3] Cheque book and debit card policy > Debit card delivery > Page 1
+Normal debit card delivery takes 7 working days. Emergency delivery takes 3 working days where supported.
+---
+[4] Cheque book and debit card policy > Cheque book charges > Page 1
+Cheque book charges
+---
+[5] Cheque book and debit card policy > Cheque book charges > Page 1
+The first 20 cheque leaves each quarter are free. Additional cheque leaves cost INR 3 per leaf.",Cheque book delivery normally takes 5 working days. [1],supported,1.0,
+65ff0fe5219ee271,relevance,what is the interest rate on a fixed deposit for 12 months,"Illustrated fixed deposit rate card > Illustrated fixed deposit rate card > Page 1
+Fictional Harbourline Bank demonstration document. These are not real banking terms.",,partly,0.85,
+6f2735b5f34c4ffa,groundedness,what is the interest rate on a fixed deposit for 12 months,"[1] Illustrated fixed deposit rate card > Illustrated fixed deposit rate card > Page 1
+Tenure months | General rate | Senior rate | Effective from
+12 | 7.10% | 7.60% | 01 Oct 2026
+24 | 7.35%* | 7.85% | 01 Oct 2026
+36 | 6.85% | 7.35% | 01 Oct 2026
+---
+[2] Deposit and loan interest rate card > Rates > Page 1
+product | tenure_months | segment | rate_percent
+fixed_deposit | 12 | general | 7.10
+fixed_deposit | 12 | senior_citizen | 7.60
+fixed_deposit | 24 | general | 7.35
+fixed_deposit | 24 | senior_citizen | 7.85
+fixed_deposit | 36 | general | 6.85
+fixed_deposit | 36 | senior_citizen | 7.35
+home_loan | 240 | general | 8.50
+personal_loan | 60 | general | 12.25
+car_loan | 84 | general | 9.10
+---
+[3] Illustrated fixed deposit rate card > Illustrated fixed deposit rate card > Page 1
+Fictional Harbourline Bank demonstration document. These are not real banking terms.",The interest rate for a 12‑month fixed deposit is 7.10% for general customers (7.60% for senior citizens)[1][2].,supported,0.98,
+a63e1a1e7a3a613b,relevance,how long does cheque book delivery take,"Cheque book and debit card policy > Cheque book and debit card policy > Page 1
+Delivery type | Working days
+Cheque book | 5
+Normal debit card | 7
+Emergency debit card | 3",,relevant,1.0,
+b442adb63634b1e3,relevance,how long does cheque book delivery take,"Cheque book and debit card policy > Cheque book leaves > Page 1
+Cheque books are available with 20, 40 or 60 leaves. Delivery normally takes 5 working days.",,relevant,1.0,
+1746120f1324e13e,relevance,how long does cheque book delivery take,"Cheque book and debit card policy > Cheque book charges > Page 1
+Cheque book charges",,partly,0.8,
+3b4ff588499735fa,relevance,what is the interest rate on a fixed deposit for 12 months,"Illustrated fixed deposit rate card > Illustrated fixed deposit rate card > Page 1
+Tenure months | General rate | Senior rate | Effective from
+12 | 7.10% | 7.60% | 01 Oct 2026
+24 | 7.35%* | 7.85% | 01 Oct 2026
+36 | 6.85% | 7.35% | 01 Oct 2026",,relevant,1.0,
+d68b4b003c6f88ac,relevance,how long does cheque book delivery take,"Cheque book and debit card policy > Debit card delivery > Page 1
+Normal debit card delivery takes 7 working days. Emergency delivery takes 3 working days where supported.",,partly,0.58,
+8dabc82117987861,relevance,what is the interest rate on a fixed deposit for 12 months,"Deposit and loan interest rate card > Rates > Page 1
+product | tenure_months | segment | rate_percent
+fixed_deposit | 12 | general | 7.10
+fixed_deposit | 12 | senior_citizen | 7.60
+fixed_deposit | 24 | general | 7.35
+fixed_deposit | 24 | senior_citizen | 7.85
+fixed_deposit | 36 | general | 6.85
+fixed_deposit | 36 | senior_citizen | 7.35
+home_loan | 240 | general | 8.50
+personal_loan | 60 | general | 12.25
+car_loan | 84 | general | 9.10",,relevant,1.0,
+8103db5eca678cb9,relevance,how long does cheque book delivery take,"Cheque book and debit card policy > Cheque book charges > Page 1
+The first 20 cheque leaves each quarter are free. Additional cheque leaves cost INR 3 per leaf.",,partly,0.61,

@@ -1,0 +1,719 @@
+{
+  "meta": {
+    "seed": 20261207,
+    "generator": "scripts/eval_make_slips.py",
+    "degradations": [
+      "clean",
+      "blur",
+      "rotate",
+      "lowcontrast",
+      "noise",
+      "jpeg"
+    ],
+    "fields": [
+      "reference",
+      "account",
+      "date",
+      "name",
+      "amount",
+      "transaction_type",
+      "status",
+      "branch_code"
+    ],
+    "types": {
+      "reference": "id",
+      "account": "id",
+      "date": "date",
+      "name": "text",
+      "amount": "amount",
+      "transaction_type": "text",
+      "status": "text",
+      "branch_code": "id"
+    },
+    "note": "Fictional slips: every name and number is invented."
+  },
+  "slips": {
+    "slip_01": {
+      "reference": "NXTXN-777842",
+      "account": "XXXX XXXX 6386",
+      "date": "10 May 2025",
+      "name": "Riasom Paemkar",
+      "amount": "INR 9,266.10",
+      "transaction_type": "Bill Payment",
+      "status": "PENDING",
+      "branch_code": "NXBR-920"
+    },
+    "slip_02": {
+      "reference": "NXTXN-233979",
+      "account": "XXXX XXXX 5579",
+      "date": "20 May 2026",
+      "name": "Vemimhe Kaecroft",
+      "amount": "INR 456,326.11",
+      "transaction_type": "NEFT Transfer",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-983"
+    },
+    "slip_03": {
+      "reference": "NXTXN-800247",
+      "account": "XXXX XXXX 3949",
+      "date": "1 June 2026",
+      "name": "Pinlo Zescroft",
+      "amount": "INR 992,840.73",
+      "transaction_type": "RTGS Transfer",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-912"
+    },
+    "slip_04": {
+      "reference": "NXTXN-145105",
+      "account": "XXXX XXXX 8646",
+      "date": "20 December 2025",
+      "name": "Sati Vaelkar-Liaval",
+      "amount": "INR 263,346.28",
+      "transaction_type": "UPI Payment",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-737"
+    },
+    "slip_05": {
+      "reference": "NXTXN-785742",
+      "account": "XXXX XXXX 7330",
+      "date": "15 October 2025",
+      "name": "Vialmmoloud Picroft",
+      "amount": "INR 8,702.83",
+      "transaction_type": "RTGS Transfer",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-120"
+    },
+    "slip_06": {
+      "reference": "NXTXN-132721",
+      "account": "XXXX XXXX 7771",
+      "date": "17 June 2025",
+      "name": "Zikza Huwick",
+      "amount": "INR 1,884.45",
+      "transaction_type": "UPI Payment",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-179"
+    },
+    "slip_07": {
+      "reference": "NXTXN-256772",
+      "account": "XXXX XXXX 6219",
+      "date": "21 February 2025",
+      "name": "Feraegia Fuvani",
+      "amount": "INR 458.29",
+      "transaction_type": "UPI Payment",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-173"
+    },
+    "slip_08": {
+      "reference": "NXTXN-413399",
+      "account": "XXXX XXXX 1874",
+      "date": "14 November 2026",
+      "name": "Mounfen Domwick",
+      "amount": "INR 4,850.85",
+      "transaction_type": "Bill Payment",
+      "status": "FAILED",
+      "branch_code": "NXBR-654"
+    },
+    "slip_09": {
+      "reference": "NXTXN-889320",
+      "account": "XXXX XXXX 5123",
+      "date": "8 July 2025",
+      "name": "Vouthgian Pekar",
+      "amount": "INR 82,136.80",
+      "transaction_type": "IMPS Transfer",
+      "status": "FAILED",
+      "branch_code": "NXBR-422"
+    },
+    "slip_10": {
+      "reference": "NXTXN-194757",
+      "account": "XXXX XXXX 8041",
+      "date": "20 January 2025",
+      "name": "Z. Vokar",
+      "amount": "INR 8,761.01",
+      "transaction_type": "NEFT Transfer",
+      "status": "PENDING",
+      "branch_code": "NXBR-307"
+    },
+    "slip_11": {
+      "reference": "NXTXN-826716",
+      "account": "XXXX XXXX 8454",
+      "date": "24 March 2025",
+      "name": "Gulmroholm Vouvdale",
+      "amount": "INR 16,715.39",
+      "transaction_type": "Bill Payment",
+      "status": "PENDING",
+      "branch_code": "NXBR-447"
+    },
+    "slip_12": {
+      "reference": "NXTXN-871448",
+      "account": "XXXX XXXX 7166",
+      "date": "23 August 2025",
+      "name": "Bufiazoum Tureth",
+      "amount": "INR 577.99",
+      "transaction_type": "IMPS Transfer",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-186"
+    },
+    "slip_13": {
+      "reference": "NXTXN-283352",
+      "account": "XXXX XXXX 3808",
+      "date": "13 February 2026",
+      "name": "Noupaeri Puthdale",
+      "amount": "INR 365.32",
+      "transaction_type": "UPI Payment",
+      "status": "FAILED",
+      "branch_code": "NXBR-694"
+    },
+    "slip_14": {
+      "reference": "NXTXN-367115",
+      "account": "XXXX XXXX 2462",
+      "date": "18 July 2026",
+      "name": "Riamaen Viastein",
+      "amount": "INR 99,073.48",
+      "transaction_type": "UPI Payment",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-664"
+    },
+    "slip_15": {
+      "reference": "NXTXN-695597",
+      "account": "XXXX XXXX 2017",
+      "date": "27 April 2025",
+      "name": "S. Kiaton",
+      "amount": "INR 716.65",
+      "transaction_type": "IMPS Transfer",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-640"
+    },
+    "slip_16": {
+      "reference": "NXTXN-101997",
+      "account": "XXXX XXXX 4305",
+      "date": "19 February 2026",
+      "name": "S. Haeval",
+      "amount": "INR 5,540.34",
+      "transaction_type": "RTGS Transfer",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-621"
+    },
+    "slip_17": {
+      "reference": "NXTXN-539386",
+      "account": "XXXX XXXX 7142",
+      "date": "23 September 2025",
+      "name": "H. Molmvani",
+      "amount": "INR 3,698.00",
+      "transaction_type": "NEFT Transfer",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-253"
+    },
+    "slip_18": {
+      "reference": "NXTXN-341006",
+      "account": "XXXX XXXX 7591",
+      "date": "15 June 2025",
+      "name": "Nifou Biakwick",
+      "amount": "INR 6,971.06",
+      "transaction_type": "IMPS Transfer",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-956"
+    },
+    "slip_19": {
+      "reference": "NXTXN-165773",
+      "account": "XXXX XXXX 3504",
+      "date": "15 June 2026",
+      "name": "Joudu Fokar",
+      "amount": "INR 7,906.46",
+      "transaction_type": "UPI Payment",
+      "status": "PENDING",
+      "branch_code": "NXBR-479"
+    },
+    "slip_20": {
+      "reference": "NXTXN-506584",
+      "account": "XXXX XXXX 1076",
+      "date": "16 November 2026",
+      "name": "Kandrsev Niaval",
+      "amount": "INR 667,895.10",
+      "transaction_type": "IMPS Transfer",
+      "status": "SUCCESSFUL",
+      "branch_code": "NXBR-171"
+    }
+  },
+  "images": {
+    "slip_01_clean.png": {
+      "slip": "slip_01",
+      "degradation": "clean"
+    },
+    "slip_01_blur.png": {
+      "slip": "slip_01",
+      "degradation": "blur"
+    },
+    "slip_01_rotate.png": {
+      "slip": "slip_01",
+      "degradation": "rotate"
+    },
+    "slip_01_lowcontrast.png": {
+      "slip": "slip_01",
+      "degradation": "lowcontrast"
+    },
+    "slip_01_noise.png": {
+      "slip": "slip_01",
+      "degradation": "noise"
+    },
+    "slip_01_jpeg.png": {
+      "slip": "slip_01",
+      "degradation": "jpeg"
+    },
+    "slip_02_clean.png": {
+      "slip": "slip_02",
+      "degradation": "clean"
+    },
+    "slip_02_blur.png": {
+      "slip": "slip_02",
+      "degradation": "blur"
+    },
+    "slip_02_rotate.png": {
+      "slip": "slip_02",
+      "degradation": "rotate"
+    },
+    "slip_02_lowcontrast.png": {
+      "slip": "slip_02",
+      "degradation": "lowcontrast"
+    },
+    "slip_02_noise.png": {
+      "slip": "slip_02",
+      "degradation": "noise"
+    },
+    "slip_02_jpeg.png": {
+      "slip": "slip_02",
+      "degradation": "jpeg"
+    },
+    "slip_03_clean.png": {
+      "slip": "slip_03",
+      "degradation": "clean"
+    },
+    "slip_03_blur.png": {
+      "slip": "slip_03",
+      "degradation": "blur"
+    },
+    "slip_03_rotate.png": {
+      "slip": "slip_03",
+      "degradation": "rotate"
+    },
+    "slip_03_lowcontrast.png": {
+      "slip": "slip_03",
+      "degradation": "lowcontrast"
+    },
+    "slip_03_noise.png": {
+      "slip": "slip_03",
+      "degradation": "noise"
+    },
+    "slip_03_jpeg.png": {
+      "slip": "slip_03",
+      "degradation": "jpeg"
+    },
+    "slip_04_clean.png": {
+      "slip": "slip_04",
+      "degradation": "clean"
+    },
+    "slip_04_blur.png": {
+      "slip": "slip_04",
+      "degradation": "blur"
+    },
+    "slip_04_rotate.png": {
+      "slip": "slip_04",
+      "degradation": "rotate"
+    },
+    "slip_04_lowcontrast.png": {
+      "slip": "slip_04",
+      "degradation": "lowcontrast"
+    },
+    "slip_04_noise.png": {
+      "slip": "slip_04",
+      "degradation": "noise"
+    },
+    "slip_04_jpeg.png": {
+      "slip": "slip_04",
+      "degradation": "jpeg"
+    },
+    "slip_05_clean.png": {
+      "slip": "slip_05",
+      "degradation": "clean"
+    },
+    "slip_05_blur.png": {
+      "slip": "slip_05",
+      "degradation": "blur"
+    },
+    "slip_05_rotate.png": {
+      "slip": "slip_05",
+      "degradation": "rotate"
+    },
+    "slip_05_lowcontrast.png": {
+      "slip": "slip_05",
+      "degradation": "lowcontrast"
+    },
+    "slip_05_noise.png": {
+      "slip": "slip_05",
+      "degradation": "noise"
+    },
+    "slip_05_jpeg.png": {
+      "slip": "slip_05",
+      "degradation": "jpeg"
+    },
+    "slip_06_clean.png": {
+      "slip": "slip_06",
+      "degradation": "clean"
+    },
+    "slip_06_blur.png": {
+      "slip": "slip_06",
+      "degradation": "blur"
+    },
+    "slip_06_rotate.png": {
+      "slip": "slip_06",
+      "degradation": "rotate"
+    },
+    "slip_06_lowcontrast.png": {
+      "slip": "slip_06",
+      "degradation": "lowcontrast"
+    },
+    "slip_06_noise.png": {
+      "slip": "slip_06",
+      "degradation": "noise"
+    },
+    "slip_06_jpeg.png": {
+      "slip": "slip_06",
+      "degradation": "jpeg"
+    },
+    "slip_07_clean.png": {
+      "slip": "slip_07",
+      "degradation": "clean"
+    },
+    "slip_07_blur.png": {
+      "slip": "slip_07",
+      "degradation": "blur"
+    },
+    "slip_07_rotate.png": {
+      "slip": "slip_07",
+      "degradation": "rotate"
+    },
+    "slip_07_lowcontrast.png": {
+      "slip": "slip_07",
+      "degradation": "lowcontrast"
+    },
+    "slip_07_noise.png": {
+      "slip": "slip_07",
+      "degradation": "noise"
+    },
+    "slip_07_jpeg.png": {
+      "slip": "slip_07",
+      "degradation": "jpeg"
+    },
+    "slip_08_clean.png": {
+      "slip": "slip_08",
+      "degradation": "clean"
+    },
+    "slip_08_blur.png": {
+      "slip": "slip_08",
+      "degradation": "blur"
+    },
+    "slip_08_rotate.png": {
+      "slip": "slip_08",
+      "degradation": "rotate"
+    },
+    "slip_08_lowcontrast.png": {
+      "slip": "slip_08",
+      "degradation": "lowcontrast"
+    },
+    "slip_08_noise.png": {
+      "slip": "slip_08",
+      "degradation": "noise"
+    },
+    "slip_08_jpeg.png": {
+      "slip": "slip_08",
+      "degradation": "jpeg"
+    },
+    "slip_09_clean.png": {
+      "slip": "slip_09",
+      "degradation": "clean"
+    },
+    "slip_09_blur.png": {
+      "slip": "slip_09",
+      "degradation": "blur"
+    },
+    "slip_09_rotate.png": {
+      "slip": "slip_09",
+      "degradation": "rotate"
+    },
+    "slip_09_lowcontrast.png": {
+      "slip": "slip_09",
+      "degradation": "lowcontrast"
+    },
+    "slip_09_noise.png": {
+      "slip": "slip_09",
+      "degradation": "noise"
+    },
+    "slip_09_jpeg.png": {
+      "slip": "slip_09",
+      "degradation": "jpeg"
+    },
+    "slip_10_clean.png": {
+      "slip": "slip_10",
+      "degradation": "clean"
+    },
+    "slip_10_blur.png": {
+      "slip": "slip_10",
+      "degradation": "blur"
+    },
+    "slip_10_rotate.png": {
+      "slip": "slip_10",
+      "degradation": "rotate"
+    },
+    "slip_10_lowcontrast.png": {
+      "slip": "slip_10",
+      "degradation": "lowcontrast"
+    },
+    "slip_10_noise.png": {
+      "slip": "slip_10",
+      "degradation": "noise"
+    },
+    "slip_10_jpeg.png": {
+      "slip": "slip_10",
+      "degradation": "jpeg"
+    },
+    "slip_11_clean.png": {
+      "slip": "slip_11",
+      "degradation": "clean"
+    },
+    "slip_11_blur.png": {
+      "slip": "slip_11",
+      "degradation": "blur"
+    },
+    "slip_11_rotate.png": {
+      "slip": "slip_11",
+      "degradation": "rotate"
+    },
+    "slip_11_lowcontrast.png": {
+      "slip": "slip_11",
+      "degradation": "lowcontrast"
+    },
+    "slip_11_noise.png": {
+      "slip": "slip_11",
+      "degradation": "noise"
+    },
+    "slip_11_jpeg.png": {
+      "slip": "slip_11",
+      "degradation": "jpeg"
+    },
+    "slip_12_clean.png": {
+      "slip": "slip_12",
+      "degradation": "clean"
+    },
+    "slip_12_blur.png": {
+      "slip": "slip_12",
+      "degradation": "blur"
+    },
+    "slip_12_rotate.png": {
+      "slip": "slip_12",
+      "degradation": "rotate"
+    },
+    "slip_12_lowcontrast.png": {
+      "slip": "slip_12",
+      "degradation": "lowcontrast"
+    },
+    "slip_12_noise.png": {
+      "slip": "slip_12",
+      "degradation": "noise"
+    },
+    "slip_12_jpeg.png": {
+      "slip": "slip_12",
+      "degradation": "jpeg"
+    },
+    "slip_13_clean.png": {
+      "slip": "slip_13",
+      "degradation": "clean"
+    },
+    "slip_13_blur.png": {
+      "slip": "slip_13",
+      "degradation": "blur"
+    },
+    "slip_13_rotate.png": {
+      "slip": "slip_13",
+      "degradation": "rotate"
+    },
+    "slip_13_lowcontrast.png": {
+      "slip": "slip_13",
+      "degradation": "lowcontrast"
+    },
+    "slip_13_noise.png": {
+      "slip": "slip_13",
+      "degradation": "noise"
+    },
+    "slip_13_jpeg.png": {
+      "slip": "slip_13",
+      "degradation": "jpeg"
+    },
+    "slip_14_clean.png": {
+      "slip": "slip_14",
+      "degradation": "clean"
+    },
+    "slip_14_blur.png": {
+      "slip": "slip_14",
+      "degradation": "blur"
+    },
+    "slip_14_rotate.png": {
+      "slip": "slip_14",
+      "degradation": "rotate"
+    },
+    "slip_14_lowcontrast.png": {
+      "slip": "slip_14",
+      "degradation": "lowcontrast"
+    },
+    "slip_14_noise.png": {
+      "slip": "slip_14",
+      "degradation": "noise"
+    },
+    "slip_14_jpeg.png": {
+      "slip": "slip_14",
+      "degradation": "jpeg"
+    },
+    "slip_15_clean.png": {
+      "slip": "slip_15",
+      "degradation": "clean"
+    },
+    "slip_15_blur.png": {
+      "slip": "slip_15",
+      "degradation": "blur"
+    },
+    "slip_15_rotate.png": {
+      "slip": "slip_15",
+      "degradation": "rotate"
+    },
+    "slip_15_lowcontrast.png": {
+      "slip": "slip_15",
+      "degradation": "lowcontrast"
+    },
+    "slip_15_noise.png": {
+      "slip": "slip_15",
+      "degradation": "noise"
+    },
+    "slip_15_jpeg.png": {
+      "slip": "slip_15",
+      "degradation": "jpeg"
+    },
+    "slip_16_clean.png": {
+      "slip": "slip_16",
+      "degradation": "clean"
+    },
+    "slip_16_blur.png": {
+      "slip": "slip_16",
+      "degradation": "blur"
+    },
+    "slip_16_rotate.png": {
+      "slip": "slip_16",
+      "degradation": "rotate"
+    },
+    "slip_16_lowcontrast.png": {
+      "slip": "slip_16",
+      "degradation": "lowcontrast"
+    },
+    "slip_16_noise.png": {
+      "slip": "slip_16",
+      "degradation": "noise"
+    },
+    "slip_16_jpeg.png": {
+      "slip": "slip_16",
+      "degradation": "jpeg"
+    },
+    "slip_17_clean.png": {
+      "slip": "slip_17",
+      "degradation": "clean"
+    },
+    "slip_17_blur.png": {
+      "slip": "slip_17",
+      "degradation": "blur"
+    },
+    "slip_17_rotate.png": {
+      "slip": "slip_17",
+      "degradation": "rotate"
+    },
+    "slip_17_lowcontrast.png": {
+      "slip": "slip_17",
+      "degradation": "lowcontrast"
+    },
+    "slip_17_noise.png": {
+      "slip": "slip_17",
+      "degradation": "noise"
+    },
+    "slip_17_jpeg.png": {
+      "slip": "slip_17",
+      "degradation": "jpeg"
+    },
+    "slip_18_clean.png": {
+      "slip": "slip_18",
+      "degradation": "clean"
+    },
+    "slip_18_blur.png": {
+      "slip": "slip_18",
+      "degradation": "blur"
+    },
+    "slip_18_rotate.png": {
+      "slip": "slip_18",
+      "degradation": "rotate"
+    },
+    "slip_18_lowcontrast.png": {
+      "slip": "slip_18",
+      "degradation": "lowcontrast"
+    },
+    "slip_18_noise.png": {
+      "slip": "slip_18",
+      "degradation": "noise"
+    },
+    "slip_18_jpeg.png": {
+      "slip": "slip_18",
+      "degradation": "jpeg"
+    },
+    "slip_19_clean.png": {
+      "slip": "slip_19",
+      "degradation": "clean"
+    },
+    "slip_19_blur.png": {
+      "slip": "slip_19",
+      "degradation": "blur"
+    },
+    "slip_19_rotate.png": {
+      "slip": "slip_19",
+      "degradation": "rotate"
+    },
+    "slip_19_lowcontrast.png": {
+      "slip": "slip_19",
+      "degradation": "lowcontrast"
+    },
+    "slip_19_noise.png": {
+      "slip": "slip_19",
+      "degradation": "noise"
+    },
+    "slip_19_jpeg.png": {
+      "slip": "slip_19",
+      "degradation": "jpeg"
+    },
+    "slip_20_clean.png": {
+      "slip": "slip_20",
+      "degradation": "clean"
+    },
+    "slip_20_blur.png": {
+      "slip": "slip_20",
+      "degradation": "blur"
+    },
+    "slip_20_rotate.png": {
+      "slip": "slip_20",
+      "degradation": "rotate"
+    },
+    "slip_20_lowcontrast.png": {
+      "slip": "slip_20",
+      "degradation": "lowcontrast"
+    },
+    "slip_20_noise.png": {
+      "slip": "slip_20",
+      "degradation": "noise"
+    },
+    "slip_20_jpeg.png": {
+      "slip": "slip_20",
+      "degradation": "jpeg"
+    }
+  }
+}

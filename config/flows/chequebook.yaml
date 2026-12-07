@@ -2,6 +2,13 @@ name: chequebook
 title: "Cheque book request"
 executor: submit_chequebook
 reference_prefix: "CB"
+# Phrases that start this request in code (router step flow_start), matched against the lowercase message without punctuation.
+# Each must name the service (chequebook, cheque book, chekbook) next to a request word, so a question never starts a request.
+triggers:
+  - '\b(request|apply|applying|order|reorder|issue|send me|get me|give me)\b.{0,40}\b(cheque ?books?|chekbook)\b'
+  - '\b((i|we)\b.{0,12}\b(want|need|would like|wish)|id like)\b.{0,40}\b(cheque ?books?|chekbook)\b'
+  - '\b(can|could|may) (i|we) (get|have|order|request|apply for)\b.{0,40}\b(cheque ?books?|chekbook)\b'
+  - '^(a |one )?(new|another) (cheque ?books?|chekbook)( please)?$'
 steps:
   - slot: pages
     question: "How many pages would you like in your cheque book?"

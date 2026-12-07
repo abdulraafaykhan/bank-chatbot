@@ -121,6 +121,7 @@ def _clean(value: Any, key: str = "") -> Any:
     return mask_text(str(value))
 
 
+STEP_KEYS = {'name', 'status', 'ms', 'level'}
 request_context = ContextVar('request_log', default=None)
 span_stack = ContextVar('log_span_stack', default=())
 
@@ -336,7 +337,9 @@ class AppLog:
         finally:
             entry['duration_ms'] = round((perf_counter() - started) * 1000, 3)
             entry['status'] = entry['attributes'].pop('status', entry['status'])
-            self.step(area, module + '.' + function, name=action, status=entry['status'], ms=entry['duration_ms'], **entry['attributes'], level='DEBUG' if area == 'DB' else 'ERROR' if entry['status'] == 'error' else 'INFO')
+            # A caller attribute named like one of step()'s own arguments (name, ms, level ...) would raise TypeError here and hide the real exception.
+            extra = {(f'attr_{key}' if key in STEP_KEYS else key): value for key, value in entry['attributes'].items()}
+            self.step(area, module + '.' + function, name=action, status=entry['status'], ms=entry['duration_ms'], **extra, level='DEBUG' if area == 'DB' else 'ERROR' if entry['status'] == 'error' else 'INFO')
             self._configure().debug(json.dumps({'type': 'span', **{key: value for key, value in entry.items() if key not in {'attributes', 'obs', 'usage', 'error', 'type'}}, 'attributes': mask_payload(entry['attributes'])}, ensure_ascii=False))
             obs.record_span(entry)
             span_stack.reset(token)

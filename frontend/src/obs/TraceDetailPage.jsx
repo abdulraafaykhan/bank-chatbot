@@ -66,7 +66,8 @@ function SpanPanel({ span, traceId }) {
 export function TraceDetailPage() {
   const { id } = useParams(), { filters } = useObs();
   const [params, setParams] = useSearchParams();
-  const query = useObsDetail(`/traces/${id}`);
+  // A trace written by an evaluation run is kept in the evaluation database; ?source=eval says where to read it.
+  const query = useObsDetail(`/traces/${id}${params.get('source') === 'eval' ? '?source=eval' : ''}`);
   const type = params.get('type') || '', tab = params.get('tab') || 'spans', selected = params.get('span') || '', all = params.get('all') === '1';
   const update = updates => setParams(old => { const next = new URLSearchParams(old); for (const [key, value] of Object.entries(updates)) (value ? next.set(key, value) : next.delete(key)); return next; }, { replace: true });
   const spans = query.data?.spans || [];

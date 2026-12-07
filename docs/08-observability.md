@@ -102,3 +102,5 @@ Span writer is non-blocking and failure-safe (kill DB, chat still works); maskin
 
 ## 10. Out of scope (for now)
 External alerting, LLM-as-judge scoring, golden-set regression runs, multi-user roles.
+
+The Why panel also explains a limit a trace hit that has no reason code of its own (`config/reasons.yaml` `limits_hit`), for example `agent.prompt_token_budget`: the sentence gives the estimated prompt size, the budget, and links to the model step that went over.

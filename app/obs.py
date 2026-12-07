@@ -169,6 +169,8 @@ class Writer:
 
 
 writer = Writer()
+# Set once per process by eval/run.py so every trace of an evaluation run carries its id; None for real traffic.
+eval_run_id: str | None = None
 
 
 def config_snapshot() -> dict:
@@ -275,7 +277,7 @@ def span_doc(entry: dict, cfg) -> dict:
         'type': entry['type'] or AREA_TYPES.get(entry['area'], entry['area'].lower()), 'area': entry['area'],
         'name': entry['name'], 'function': f"{entry['module']}.{entry['function']}",
         'started_at': utc(entry['start_time']), 'duration_ms': entry['duration_ms'], 'status': entry['status'],
-        'error': error, **content, 'truncated': truncated, 'attrs': sanitize(attrs),
+        'error': error, **content, 'truncated': truncated, 'attrs': sanitize(attrs), 'eval_run_id': eval_run_id,
     }
 
 
@@ -364,6 +366,7 @@ def trace_docs(state: dict, kind: str, duration_ms: float, cfg):
         'config_snapshot_id': current_snapshot()['snapshot_id'],
         'outcome': extra.get('outcome') or ('error' if trace_kind == 'turn' and status == 'error' else None), 'intent': extra.get('intent'), 'route': extra.get('route'),
         'reason_codes': reason_codes, 'reasons': sanitize(extra.get('reasons', [])), 'status_reason': status_reason, 'ingest_status': ingest, 'cited_chunks': extra.get('cited_chunks', []),
+        'eval_run_id': eval_run_id,
     }
     return trace, session_update(trace, extra, spans) if session_id else None
 

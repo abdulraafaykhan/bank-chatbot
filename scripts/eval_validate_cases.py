@@ -62,10 +62,19 @@ def check_case(case: dict, outcomes: set[str], reason_codes: set[str], aliases: 
         errors.append(f"{cid}: expect must be a mapping")
         expect = {}
     outcome = expect.get("outcome")
+    # A list means "any of these outcomes"; an empty list would accept nothing.
+    options = outcome if isinstance(outcome, list) else [outcome]
     if outcome is None:
         errors.append(f"{cid}: expect.outcome is missing")
-    elif outcome != "TODO" and outcome not in outcomes:
-        errors.append(f"{cid}: unknown outcome {outcome!r}")
+    elif not options:
+        errors.append(f"{cid}: outcome list is empty")
+    errors.extend(f"{cid}: unknown outcome {item!r}" for item in options if outcome is not None and item != "TODO" and item not in outcomes)
+    # The same for tool: one name, or a non-empty list of names.
+    tool = expect.get("tool")
+    tools = tool if isinstance(tool, list) else [] if tool is None else [tool]
+    if isinstance(tool, list) and not tool:
+        errors.append(f"{cid}: tool list is empty")
+    errors.extend(f"{cid}: tool must be a name or a list of names, got {item!r}" for item in tools if not isinstance(item, str) or not item.strip())
     # A list means "any of these codes"; an empty list would accept nothing.
     code = expect.get("reason_code")
     codes = code if isinstance(code, list) else [] if code is None else [code]
@@ -92,15 +101,14 @@ def check_case(case: dict, outcomes: set[str], reason_codes: set[str], aliases: 
     return errors
 
 
-def main() -> int:
+def validate(cases_path: Path = CASES) -> tuple[dict | None, list[str], dict]:
+    """(loaded file, errors, facts for the summary). The runner uses this too, so both apply the same rules."""
     try:
-        data = yaml.safe_load(CASES.read_text(encoding="utf-8"))
+        data = yaml.safe_load(cases_path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
-        print(f"ERROR cannot read {CASES.name}: {error}")
-        return 1
+        return None, [f"cannot read {cases_path.name}: {error}"], {}
     if not isinstance(data, dict) or not isinstance(data.get("cases"), list) or not data["cases"]:
-        print("ERROR the file needs a 'cases' list with at least one case")
-        return 1
+        return None, ["the file needs a 'cases' list with at least one case"], {}
     reasons = yaml.safe_load(REASONS.read_text(encoding="utf-8"))
     outcomes = set(reasons["outcomes"]) | {"any"}
     reason_codes = set(reasons["turn_reasons"]) | set(reasons["upload_reasons"])
@@ -119,14 +127,19 @@ def main() -> int:
         errors.extend(check_case(case, outcomes, reason_codes, aliases, needs_decision, not_in_docs))
     for missing in sorted((needs_decision | not_in_docs) - seen):
         errors.append(f"{missing}: named in the report but not in the cases file")
+    return data, errors, {"not_in_docs": sorted(not_in_docs), "needs_decision": sorted(needs_decision)}
 
-    per_group: dict[str, int] = {}
-    for case in data["cases"]:
-        per_group[case.get("group")] = per_group.get(case.get("group"), 0) + 1
-    todo_cases = [case["id"] for case in data["cases"] if contains_todo(case)]
-    print(f"cases: {len(data['cases'])}  per group: {per_group}")
-    print(f"cases with TODO: {len(todo_cases)} {todo_cases}")
-    print(f"not in documents: {sorted(not_in_docs)}  needs my decision: {sorted(needs_decision)}")
+
+def main() -> int:
+    data, errors, facts = validate()
+    if data is not None:
+        per_group: dict[str, int] = {}
+        for case in data["cases"]:
+            per_group[case.get("group")] = per_group.get(case.get("group"), 0) + 1
+        todo_cases = [case["id"] for case in data["cases"] if contains_todo(case)]
+        print(f"cases: {len(data['cases'])}  per group: {per_group}")
+        print(f"cases with TODO: {len(todo_cases)} {todo_cases}")
+        print(f"not in documents: {facts['not_in_docs']}  needs my decision: {facts['needs_decision']}")
     for error in errors:
         print("ERROR", error)
     print("OK" if not errors else f"{len(errors)} error(s)")

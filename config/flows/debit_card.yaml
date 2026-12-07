@@ -2,6 +2,14 @@ name: debit_card
 title: "New debit card request"
 executor: submit_debit_card
 reference_prefix: "DC"
+# Phrases that start this request in code (router step flow_start), matched against the lowercase message without punctuation.
+# Each must name the service (debit card, new card) next to a request word, so a question never starts a request.
+triggers:
+  - '\b(request|apply|applying|order|reorder|issue|send me|get me|give me)\b.{0,40}\b(debit cards?|new card)\b'
+  - '\b((i|we)\b.{0,12}\b(want|need|would like|wish)|id like)\b.{0,40}\b(debit cards?|new card)\b'
+  - '\b(can|could|may) (i|we) (get|have|order|request|apply for)\b.{0,40}\b(debit cards?|new card)\b'
+  - '^(a |one )?(new|another) debit cards?( please)?$'
+  - '^(a )?new card( please)?$'
 steps:
   - slot: card_type
     question: "Which debit card would you like?"

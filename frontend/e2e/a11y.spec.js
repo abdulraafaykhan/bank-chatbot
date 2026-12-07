@@ -28,7 +28,7 @@ test('observability: token gate and every page', async ({ page }) => {
   await audit(page, 'token gate');
   await openObs(page);
   await audit(page, 'overview');
-  for (const [index, name] of [[1, 'sessions'], [2, 'traces'], [3, 'llm'], [4, 'tools'], [5, 'rag'], [6, 'ingestion'], [7, 'ocr'], [8, 'funnels'], [9, 'errors'], [10, 'security'], [11, 'system'], [12, 'documents'], [13, 'retrieved']]) {
+  for (const [index, name] of [[1, 'sessions'], [2, 'traces'], [3, 'llm'], [4, 'tools'], [5, 'rag'], [6, 'ingestion'], [7, 'ocr'], [8, 'funnels'], [9, 'errors'], [10, 'security'], [11, 'system'], [12, 'documents'], [13, 'retrieved'], [14, 'evaluation']]) {
     await goto(page, index);
     await expect(page.getByRole('heading', { level: 1, name: ui.obs.pages[index] })).toBeVisible();
     await page.waitForTimeout(600);
@@ -57,4 +57,22 @@ test('observability: details, tabs and panels', async ({ page }) => {
   await goto(page, 7);
   await page.getByRole('button', { name: ui.obs.show_texts }).first().click();
   await audit(page, 'ocr compare drawer');
+});
+
+test('observability: evaluation page, its tabs, a compare and a cut-short run', async ({ page }) => {
+  await openObs(page);
+  await goto(page, 14);
+  await expect(page.getByRole('heading', { level: 1, name: ui.obs.pages[14] })).toBeVisible();
+  await audit(page, 'evaluation runs');
+  await page.getByRole('region', { name: ui.obs.eval.compare }).getByLabel(ui.obs.eval.run_b).selectOption('run_fixture_3');
+  await audit(page, 'evaluation compare, different scope');
+  await page.getByRole('link', { name: 'run_fixture_3' }).click();
+  await expect(page.getByText(/cut short by the budget/)).toBeVisible();
+  await audit(page, 'evaluation cut short');
+  await page.getByRole('tab', { name: ui.obs.eval.tab_ocr }).click();
+  await expect(page.getByRole('img', { name: /OCR-only: fields in each bucket/ })).toBeVisible();
+  await audit(page, 'evaluation OCR');
+  await page.getByRole('link', { name: 'ocr_fixture_1' }).click();
+  await expect(page.getByText(/vision quota ran low/)).toBeVisible();
+  await audit(page, 'evaluation OCR cut short');
 });

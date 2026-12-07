@@ -38,6 +38,7 @@ class Filters:
     reason: str | None = None
     limit: int = 50
     cursor: str | None = None
+    include_eval: bool = False      # rows written by an evaluation run (eval_run_id set) are hidden unless this is true
 
 
 def parse_range(text: str) -> timedelta:
@@ -134,6 +135,8 @@ class Query:
     def trace_filter(self, *, kind: str | None = None) -> dict:
         f = self.f
         query: dict = {'started_at': {'$gte': f.start, '$lte': f.end}}
+        if not f.include_eval:
+            query['eval_run_id'] = None
         if kind:
             query['kind'] = kind
         if f.session_id:
@@ -166,6 +169,8 @@ class Query:
 
     def spans(self, types: list[str], *, projection=LIGHT_SPAN, extra: dict | None = None, trace_ids: list[str] | None = None) -> list[dict]:
         query: dict = {'type': {'$in': types}, 'started_at': {'$gte': self.f.start, '$lte': self.f.end}, **(extra or {})}
+        if not self.f.include_eval:
+            query['eval_run_id'] = None
         if trace_ids is not None:
             query['trace_id'] = {'$in': trace_ids}
         elif self.scoped():
@@ -386,6 +391,14 @@ def why(trace: dict, spans: list[dict]) -> dict:
     if trace.get('status') == 'error' and trace.get('error_summary') and not any(item['severity'] == 'danger' for item in items):
         failed = next((s for s in spans if s['status'] == 'error'), None)
         items.append({'code': 'error', 'sentence': trace['error_summary'], 'severity': 'danger', 'span_id': failed['span_id'] if failed else None, 'span_name': failed['name'] if failed else None})
+    # A limit the trace hit that has no reason code of its own (a partial trace must never read "nothing went wrong"); config/reasons.yaml limits_hit has the words.
+    sized = [span for span in spans if span['type'] == 'llm' and isinstance(attrs(span).get('prompt_tokens'), dict)]
+    largest = max(sized, key=lambda span: attrs(span)['prompt_tokens'].get('total', 0), default=None)
+    for limit in trace.get('limits_hit') or []:
+        meta = cfg.get('limits_hit', {}).get(limit)
+        if meta:
+            sentence = meta['sentence'].format(tokens=attrs(largest)['prompt_tokens'].get('total', '?') if largest else '?', budget=get_settings().agent['prompt_token_budget'])
+            items.append({'code': limit, 'sentence': sentence, 'severity': meta['severity'], 'span_id': largest['span_id'] if largest else None, 'span_name': largest['name'] if largest else None})
     outcome = trace.get('outcome')
     return {'outcome': outcome, 'outcome_sentence': cfg['outcomes'].get(outcome), 'intent': trace.get('intent'), 'items': items}
 

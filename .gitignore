@@ -9,3 +9,4 @@ data/
 frontend/dist/
 *.egg-info/
 data/obs_files/
+eval\ocr\images

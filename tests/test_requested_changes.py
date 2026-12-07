@@ -126,7 +126,7 @@ def test_item2_trace_trees_and_structured_spans(monkeypatch):
     with TestClient(create_app(chat=Chat(store, llm=llm), checks=False)) as client:
         client.headers['x-client-id'] = 'trace-tab'
         sid = client.post('/api/session', json={'client_id': 'trace-tab'}).json()['session_id']
-        for message in ('hi', 'I need a new chequebook'):
+        for message in ('hi', 'I need a new chequebook with 40 pages'):
             row = store.one('sessions', {'session_id': sid})
             row['auth'].update(state='VERIFIED', user_id='usr_001', account_id='acc_001')
             Sessions(store).save(row)

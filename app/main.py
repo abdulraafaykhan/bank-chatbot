@@ -16,6 +16,7 @@ from app.db import close_db, index_status, ping
 from app.ingest.models import utcnow
 from app.llm import QuotaGuard
 from app.log import log
+from app.eval_api import router as eval_router
 from app.obs_api import router as obs_router
 from app.usage import shutdown_tokens
 
@@ -159,6 +160,7 @@ def create_app(*, chat=None, uploads=None, checks=True):
     instance.add_api_route("/api/health", health, methods=["GET"])
     # Registered before the /api catch-all below so the obs routes are reachable.
     instance.include_router(obs_router)
+    instance.include_router(eval_router)
     @instance.get("/api/{path:path}")
     def missing_api(path: str):
         return error_response(APIError("not_found", "not_found", 404))

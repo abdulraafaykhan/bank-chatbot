@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, Response
 
 from app import obs_files, obs_queries, previews
 from app.config import get_settings
+from app.eval_store import EvalStore, get_eval_store
 from app.ingest.store import Store
 from app.obs_queries import Filters
 
@@ -45,10 +46,12 @@ def common_filters(
     reason: str | None = None,
     limit: Annotated[int | None, Query(ge=1)] = None,
     cursor: str | None = None,
+    include_eval: bool = False,
 ) -> Filters:
-    """The shared filters: from/to (ISO 8601, default = last observability.default_time_range), session_id, model, tool, status, outcome, intent, reason (a reason code), limit, cursor."""
+    """The shared filters: from/to (ISO 8601, default = last observability.default_time_range), session_id, model, tool, status, outcome, intent, reason (a reason code), limit, cursor,
+    include_eval (true also shows the traces and spans written by evaluation runs, which are hidden by default)."""
     try:
-        return obs_queries.default_filters(start=_utc(from_), end=_utc(to), session_id=session_id, model=model, tool=tool, status=status, outcome=outcome, intent=intent, reason=reason, limit=limit, cursor=cursor)
+        return obs_queries.default_filters(start=_utc(from_), end=_utc(to), session_id=session_id, model=model, tool=tool, status=status, outcome=outcome, intent=intent, reason=reason, limit=limit, cursor=cursor, include_eval=include_eval)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
@@ -133,8 +136,9 @@ def session_detail(session_id: str, store: StoreDep):
 
 
 @router.get('/traces/{trace_id}')
-def trace_detail(trace_id: str, store: StoreDep):
-    found = obs_queries.trace_detail(store, trace_id)
+def trace_detail(trace_id: str, store: StoreDep, eval_store: Annotated[EvalStore, Depends(get_eval_store)], source: Annotated[str | None, Query(pattern='^eval$')] = None):
+    """One trace. source=eval reads it from the evaluation database, where the traces of evaluation runs are kept."""
+    found = obs_queries.trace_detail(eval_store if source == 'eval' else store, trace_id)
     if found is None:
         raise HTTPException(status_code=404, detail='not found')
     return found

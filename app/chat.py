@@ -282,10 +282,73 @@ class Chat:
                 fixed = envelope('OK', display=cfg.flows[request['type']]['success_template'].format(**request))
         if replay:
             with log.span('AUTH', 'replay held messages', type='auth', step='replay', count=len(replay)):
-                outputs = [self._agent(session, held['text']) for held in replay]
+                # A held request for a cheque book or debit card opens its flow in code, like a request typed after login.
+                outputs = [self._held(session, held['text']) for held in replay]
             return {'reply': '\n'.join(output['reply'] for output in outputs), 'citations': [citation for output in outputs for citation in output.get('citations', [])], 'tools_called': [name for output in outputs for name in output.get('tools_called', [])], 'offer_handoff': any(output.get('offer_handoff') for output in outputs)}
         if fixed:
             return self._fixed_result(ctx, fixed)
+
+    def _held(self, session, text):
+        """A message held during login, answered now: a request to start a service opens it in code, anything else goes to the agent."""
+        name = None if session.get('active_flow') else self._flow_to_start(text)
+        return (name and self._open_flow(session, name, text)) or self._agent(session, text)
+
+    @staticmethod
+    def _normalize(text):
+        return ' '.join(re.sub(r'[^\w\s]|_', '', text.lower()).split())
+
+    @staticmethod
+    def _carries_details(name, normalized):
+        """True when the message also names an option of the request (pages, delivery, card type): only the model reads those into slots."""
+        for step in get_settings().flows[name]['steps']:
+            for option in step['options'] if step['type'] == 'choice' else []:
+                if any(re.search(rf'\b{re.escape(str(word).lower())}\b', normalized) for word in [option['value'], *option['synonyms']]):
+                    return True
+        return False
+
+    @staticmethod
+    def _flow_to_start(text):
+        """The service a message asks for (phrases in config/flows/*.yaml triggers), or None. Questions, status checks, urgent and unsupported requests never start one."""
+        cfg = get_settings()
+        normalized = Chat._normalize(text)
+        rules, first = cfg.router['flow_start'], normalized.split()[:2]
+        skipped = [*rules['not_a_request'], *cfg.router['agent']['escalation'], *cfg.unsupported['defer_words']]
+        asks_about = first and first[0] in rules['question_starts'] and (len(first) < 2 or first[1] not in rules['request_subjects'])
+        if asks_about or any(re.search(rf'\b{re.escape(word)}\b', normalized) for word in skipped) or decline(text):
+            return None
+        found = [name for name, flow in cfg.flows.items() if any(re.search(pattern, normalized) for pattern in flow.get('triggers', []))]
+        # Two services in one message is not a clear request for either; the agent asks.
+        return found[0] if len(found) == 1 else None
+
+    def _open_flow(self, session, name, text):
+        """Start the request exactly as the model's set-slots tool would (same checks, audit and first question), but without waiting for the model to call it."""
+        registry = Registry(session, self.store, message=text)
+        tool = name + '_set_slots'
+        if tool not in registry.visible():
+            return None
+        log.path('code_only', reason='request started in code: ' + name)
+        with log.span('API', 'code only reply', type='code_only', handler='flow_start', flow=name):
+            output = registry.tools[tool].invoke({})
+        if output['ok'] and self._carries_details(name, self._normalize(text)):
+            # The request is open now; the agent reads the options the customer already gave into the open request.
+            return self._agent(session, text)
+        reasons.decide('code_only', self._intent(text, session), 'code_only')
+        return {'reply': output['display'] or get_settings().messages['answers']['retry_later'], 'citations': [], 'tools_called': [tool]}
+
+    def _step_flow_start(self, ctx):
+        """Starting a request does not depend on the model calling a tool: a verified customer gets the first question, a guest the login prompt."""
+        session, parsed = ctx.session, ctx.parsed
+        name = None if session.get('active_flow') else self._flow_to_start(parsed.text)
+        if name is None:
+            return None
+        if is_verified(session):
+            return self._open_flow(session, name, parsed.text)
+        if session['auth']['state'] == 'ANONYMOUS':
+            self.sessions.hold(session, parsed.text, ctx.attachments)
+            result = self._fixed_result(ctx, self.sessions.start(session))
+            reasons.decide('code_only', self._intent(parsed.text), 'code_only')
+            note('auth_required')
+            return result
 
     def _step_account_status(self, ctx):
         """A guest asking for account data gets the login prompt; a verified customer asking only for balance or card details gets the tool run in code."""
@@ -395,9 +458,13 @@ class Chat:
         cfg, command = get_settings(), ctx.parsed.command
         if ctx.personal or self._requesting(command):
             return None
-        for name, aliases in cfg.conversation['flow_words'].items():
-            if not any(alias in command for alias in aliases):
-                continue
+        named = [name for name, aliases in cfg.conversation['flow_words'].items() if any(alias in command for alias in aliases)]
+        open_flow = (ctx.session.get('active_flow') or {}).get('flow')
+        first = ctx.normalized.split()[:1]
+        # A question that names no service while a request is open ("how many pages can it have") is about that request.
+        if not named and open_flow and first and ('?' in ctx.message or first[0] in cfg.router['facts']['question_starts']):
+            named = [open_flow]
+        for name in named:
             flow = cfg.flows[name]
             for step in flow['steps']:
                 words = cfg.router['facts']['slot_words'].get(step['slot'], [])

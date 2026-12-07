@@ -10,8 +10,9 @@ from app.main import create_app
 from tests.memory_store import MemoryStore
 from fastapi.routing import APIRoute
 from pydantic import SecretStr
-from app import obs_api
+from app import eval_api, obs_api
 from app.reasons import upload_reason
+from scripts.seed_eval import make as make_eval
 from scripts.seed_traces import Seeder
 
 
@@ -44,6 +45,10 @@ seed = Seeder().run()
 for name, rows in (('obs_traces', seed.traces), ('obs_spans', seed.spans), ('obs_events', seed.events), ('obs_sessions', seed.sessions), ('obs_config_snapshots', seed.snapshot_docs()), ('obs_documents', seed.documents)):
     store.data[name] = rows
 app.dependency_overrides[obs_api.get_store] = lambda: store
+# The Evaluation page reads runs, case results, OCR runs and their traces from the same store (scripts/seed_eval.py; the real ones live in the eval database).
+for name, rows in make_eval(seed).rows.items():
+    store.data[name] = store.data[name] + rows
+app.dependency_overrides[eval_api.get_eval_store] = lambda: store
 
 
 def ready(attachment_id: str):

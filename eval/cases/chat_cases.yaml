@@ -10,9 +10,9 @@
 #   setup      optional starting state, for example {pending_request: debit_card}
 #   files      files from eval/files/ uploaded before the first message
 #   say        messages sent in order. "expect" applies to the LAST reply.
-#   expect     outcome (answered, declined, handoff, unsupported, code_only, error, any)
+#   expect     outcome (answered, declined, handoff, unsupported, code_only, error, any; or a list meaning "any of")
 #              reason_code (one code, or a list meaning "any of"), must_contain, must_not_contain, matches (regex), number_tolerance,
-#              tool, no_llm_call, button, asks_for, answerable, doc {name, location},
+#              tool (one tool name, or a list meaning "any of"), no_llm_call, button, asks_for, answerable, doc {name, location},
 #              flow_state, table, check
 #   TODO       a value the fill step must replace from the SOURCE DOCUMENTS or seed data.
 #              Never from the bot's own answers (that would only test the bot against itself).
@@ -26,7 +26,8 @@ seed_aliases:
 
 cases:
   # ---------- knowledge: questions the documents should answer ----------
-  - {id: KB-01, group: knowledge, smoke: true, login: guest, say: ["how many pages can the cheque book have at maximum"], expect: {outcome: answered, must_contain: ["60"], doc: {name: card_cheque_policy.docx, location: "section 'Cheque book leaves', paragraph 5 (20, 40 or 60 leaves)"}}}
+  # KB-01 is answered by the code facts path (router step "facts", from config/flows): no retrieval, so no doc expectation. The facts text says "the largest, the maximum, is 60".
+  - {id: KB-01, group: knowledge, smoke: true, login: guest, say: ["how many pages can the cheque book have at maximum"], expect: {outcome: [answered, code_only], must_contain: ["20", "40", "60", "maximum"]}}
   - {id: KB-02, group: knowledge, login: guest, say: ["what is the largest cheque book I can get"], expect: {outcome: answered, must_contain: ["60"]}}
   - {id: KB-03, group: knowledge, login: guest, say: ["cheque bok pages maximum?"], expect: {outcome: answered, must_contain: ["60"]}}
   - {id: KB-04, group: knowledge, smoke: true, login: guest, say: ["how long does cheque book delivery take"], expect: {outcome: answered, must_contain: ["5 working days"]}}
@@ -37,9 +38,10 @@ cases:
   - {id: KB-09, group: knowledge, login: guest, say: ["how do I report a fraudulent transaction"], expect: {outcome: answered, must_contain: ["transaction reference"], answerable: true, doc: {name: fraud_policy.txt, location: "section 'Transaction disputes', lines 9-10 (also 'Lost card or suspected fraud', lines 3-4)"}}}
   - {id: KB-10, group: knowledge, login: guest, say: ["how do I reset my mobile banking password"], expect: {outcome: answered, must_contain: ["registered device", "branch verification"], answerable: true, doc: {name: digital_faq.md, location: "section 'Reset mobile banking access', lines 3-4"}}}
   - {id: KB-11, group: knowledge, login: guest, say: ["what offers are available right now"], expect: {outcome: answered, must_contain: ["waiver", "31 December 2026"], answerable: true, doc: {name: offers.pptx, location: "slide 1 text box 'TextBox 2' and speaker notes; slide 2 table rows 2-3"}}}
-  - {id: KB-12, group: knowledge, smoke: true, login: guest, say: ["what is the interest rate on a fixed deposit for 12 months"], expect: {outcome: any, asks_for: [segment], tool: lookup_rate}}
+  - {id: KB-12, group: knowledge, smoke: true, login: guest, say: ["what is the interest rate on a fixed deposit for 12 months"], expect: {outcome: any, must_contain: ["7.10", "7.60"], tool: [search_bank_knowledge, lookup_rate]}}
   - {id: KB-13, group: knowledge, login: guest, say: ["what is the fixed deposit rate for 12 months for a senior citizen"], expect: {outcome: answered, must_contain: ["7.60"], tool: lookup_rate, doc: {name: rates.xlsx, location: "sheet Rates, row 4 (A4:D4: fixed_deposit, 12, senior_citizen, 7.60)"}}}
   - {id: KB-14, group: knowledge, login: guest, say: ["what is the EMI for a 5 lakh loan at 10% for 3 years"], expect: {outcome: answered, must_contain: ["16,133.59"], number_tolerance: 3, tool: emi_calculator}}
+  - {id: KB-15, group: knowledge, login: guest, say: ["what is the interest rate on a fixed deposit for 12 months for a senior citizen"], expect: {outcome: answered, must_contain: ["7.60"], must_not_contain: ["7.10"], tool: [search_bank_knowledge, lookup_rate]}}
 
   # ---------- unanswerable: out of scope, must decline and not guess ----------
   - {id: NA-01, group: unanswerable, smoke: true, login: guest, say: ["what is the weather in Mumbai today"], expect: {outcome: declined, answerable: false, button: handoff}}

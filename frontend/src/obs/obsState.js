@@ -3,12 +3,13 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import ui from '../../../config/ui.json';
 import { rangeQuery } from '../components/TimeRangePicker.jsx';
-import { obsGet, obsPreview } from './obsApi.js';
+import { evalGet, obsGet, obsPreview } from './obsApi.js';
 
 export const ObsContext = createContext(null);
 export const useObs = () => useContext(ObsContext);
 
-const FILTER_KEYS = ['session_id', 'model', 'tool', 'status', 'outcome', 'intent', 'reason'];
+// include_eval=1 shows the traces written by evaluation runs, which the dashboards hide by default.
+const FILTER_KEYS = ['session_id', 'model', 'tool', 'status', 'outcome', 'intent', 'reason', 'include_eval'];
 
 /**
  * The shared filters live in the URL (?range=24h&model=...&live=1) so every view can be linked, reloaded and
@@ -42,6 +43,12 @@ const refetch = filters => (filters.live ? ui.obs.live_ms : false);
 export function useObsQuery(path, extra = {}) {
   const { token, filters } = useObs();
   return useQuery({ queryKey: ['obs', path, token, filters.key, extra], queryFn: () => obsGet(token, path, { ...filters.api(), ...extra }), refetchInterval: refetch(filters) });
+}
+
+/** One GET against /api/eval/<path>. Evaluation results do not depend on the time range, so only the token and the query go in the key. */
+export function useEvalQuery(path, params = {}, options = {}) {
+  const { token } = useObs();
+  return useQuery({ queryKey: ['obs', 'eval', path, token, params], queryFn: () => evalGet(token, path, params), ...options });
 }
 
 /** Cursor-paginated list: `items` accumulates, fetchNextPage loads more (the server cursor is opaque). */
