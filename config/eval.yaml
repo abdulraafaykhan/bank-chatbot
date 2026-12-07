@@ -12,6 +12,8 @@ smoke_field: smoke             # case field that marks the quick set
 critical_field: critical       # case field that marks a case that must pass every repeat
 login_otp: "123456"            # the demo OTP: any 6 digits are accepted while features.otp_demo_mode is on
 trace_wait_seconds: 10         # how long to wait for a turn's trace to reach the eval database
+upload_wait_seconds: 60        # how long a case waits for each uploaded file to be Ready before its first message; after that the case fails on setup
+upload_poll_seconds: 2         # pause between checks; a file still Processing is handed to the ingest again each time, like the app's background worker does
 
 # Jev is the judge for the three questions code cannot decide (is a passage relevant, is the evidence enough, is the answer grounded).
 # The key is TYPESAFE_API_KEY in .env or the environment; without it the run still works and judgments are marked not_judged.

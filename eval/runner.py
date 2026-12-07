@@ -87,7 +87,7 @@ def estimate_judge_calls(case: dict, cfg: EvalConfig) -> int:
     """The most Jev calls one attempt of a case can make; a cached judgment makes none."""
     expect, group = case["expect"], case["group"]
     calls = cfg.jev.max_passages if group in judging.RELEVANCE_GROUPS else 0
-    calls += int(group in judging.SUFFICIENCY_GROUPS and isinstance(expect.get("answerable"), bool))
+    calls += int(group in judging.SUFFICIENCY_GROUPS and judging.wanted_sufficiency(expect) is not None)
     calls += int(group in judging.GROUNDEDNESS_GROUPS and "answered" in any_of(expect.get("outcome")) and expect.get("no_llm_call") is not True)
     return calls
 

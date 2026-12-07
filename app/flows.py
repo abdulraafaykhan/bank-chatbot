@@ -246,4 +246,23 @@ class Flows:
                     return self.set_slots(session, active['flow'], **{step['slot']: value})
             if step['slot'] == 'pages' and lower.isdigit():
                 return self.set_slots(session, active['flow'], pages=int(lower))
+        if step and step['type'] == 'choice' and self._wrong_answer(active['flow'], step, lower):
+            # Code answers a wrong answer with the allowed options and asks again; it never reaches the documents or the model.
+            log.step('FLOW', 'answer not valid for the step', flow=active['flow'], slot=step['slot'])
+            return envelope('INVALID_ARGUMENT', {'field': step['slot'], 'allowed': step['options']}, display=step['on_invalid'], hint=step['question'])
         return None
+
+    def _wrong_answer(self, flow, step, lower):
+        """A short message that is no question or command, names no valid option of any step and no other step, sent while a choice question is open ("100 pages")."""
+        cfg = get_settings()
+        rules, words = cfg.conversation['flow_answer'], lower.split()
+        if not words or len(words) > rules['max_words'] or '?' in lower or words[0] in rules['question_starts']:
+            return False
+        if any(lower.startswith(word) for word in cfg.conversation['commands']['change']):
+            return False
+        for other in self.definition(flow)['steps']:
+            names = [other['slot'].replace('_', ' '), *cfg.router['facts']['slot_words'].get(other['slot'], [])] if other is not step else []
+            options = [alias for option in other.get('options', []) if other['type'] == 'choice' for alias in (option['value'], option['label'], *option['synonyms'])]
+            if any(re.search(rf'\b{re.escape(str(word).lower())}\b', lower) for word in [*names, *options]):
+                return False
+        return True

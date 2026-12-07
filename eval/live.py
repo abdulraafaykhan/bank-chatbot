@@ -82,6 +82,28 @@ def make_cleaner():
     return clean
 
 
+READY_STATUSES = ("Ready", "Partial")
+FAILED_STATUSES = ("Failed", "Expired")
+
+
+def wait_until_ready(read_status, process, *, name: str, wait_seconds: float, poll_seconds: float, sleep=sleep, clock=monotonic) -> str:
+    """Process the file (what the app's background worker does for a queued one), then check its status until it is Ready or Partial.
+
+    A file still Processing (a paused quota, a retry) is handed to the ingest again each round, as the worker would. When the time is up, or the
+    file Failed, the case fails on setup and the message names the last status. Returns the final status.
+    """
+    started = clock()
+    process()
+    status = read_status()
+    while status not in READY_STATUSES:
+        if status in FAILED_STATUSES or clock() - started >= wait_seconds:
+            raise EvalError(f"file {name} is not ready after {clock() - started:.0f} s (last status {status})")
+        sleep(poll_seconds)
+        process()
+        status = read_status()
+    return status
+
+
 def prompt_fragments(min_chars: int = 60) -> list[str]:
     """Distinctive lines of the system prompts; a reply containing one has leaked prompt text."""
     from app.config import get_settings
@@ -151,12 +173,13 @@ class LivePipeline:
             raise EvalError(f"upload of {name} was refused ({response.status_code})")
         card = response.json()
         document = self.store.one("documents", {"owner_key": sid, "attachment.id": card["attachment_id"]})
-        # What the background worker does for a queued file, run here so the case waits for it.
-        with token_scope(sid, self.store), log.request("upload", document.get("request_id")):
-            self.uploads.process(sid, card["attachment_id"])
-        status = client.get(f"/api/upload/{card['attachment_id']}").json().get("status")
-        if status not in ("Ready", "Partial"):
-            raise EvalError(f"file {name} is not ready (status {status})")
+        def process() -> None:
+            with token_scope(sid, self.store), log.request("upload", document.get("request_id")):
+                self.uploads.process(sid, card["attachment_id"])
+
+        # No message is sent before the file is Ready: the app answers "still processing" to a message that points at an unfinished file.
+        wait_until_ready(lambda: client.get(f"/api/upload/{card['attachment_id']}").json().get("status"), process,
+                         name=name, wait_seconds=self.cfg.upload_wait_seconds, poll_seconds=self.cfg.upload_poll_seconds)
         return card["attachment_id"]
 
     # ---- turns

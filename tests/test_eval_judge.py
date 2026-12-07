@@ -310,3 +310,32 @@ def test_the_runner_stops_judging_at_the_budget_and_says_so():
     statuses = [entry["status"] for result in results if result["status"] == "done" for attempt in result["attempts"] for entry in attempt["judgments"]]
     assert "not_judged" in statuses and judge.not_judged >= 1
     assert "not judged" in "\n".join(runner.summary_lines("run_x", results))
+
+# ---------------------------------------------------------------- sufficiency as a list ("any of")
+
+@pytest.mark.parametrize("label,sufficiency,answerable,passed", [
+    ("partly", ["yes", "partly"], True, True),
+    ("yes", ["yes", "partly"], True, True),
+    ("no", ["yes", "partly"], True, False),
+    ("partly", "yes", True, False),
+    ("yes", "yes", None, True),
+    ("partly", [True, "partly"], True, True),       # an unquoted yes in the cases file is a YAML boolean
+    ("partly", None, True, False),                  # no sufficiency field: answerable true still means yes
+    ("no", None, False, True),
+])
+def test_a_sufficiency_field_accepts_any_of_its_values_and_replaces_the_answerable_default(label, sufficiency, answerable, passed):
+    judge, _, _ = make((label, 0.9))
+    extra = {} if sufficiency is None else {"sufficiency": sufficiency}
+    case, observed = attempt(answerable=answerable, outcome="declined", **extra)
+    _, checks, agreement = judging.judge_attempt(case, observed, judge)
+    assert [(item.name, item.passed) for item in checks] == [("judge_sufficiency", passed)] and agreement[0]["agree"] is passed
+
+
+def test_wanted_sufficiency_reads_the_field_then_the_answerable_flag_and_estimates_one_call():
+    from eval import runner
+    assert judging.wanted_sufficiency({"sufficiency": ["yes", "partly"]}) == ["yes", "partly"]
+    assert judging.wanted_sufficiency({"sufficiency": "no", "answerable": True}) == ["no"]
+    assert judging.wanted_sufficiency({"answerable": False}) == ["no"] and judging.wanted_sufficiency({"outcome": "answered"}) is None
+    cfg = load_eval_config()
+    base = {"id": "KB-90", "group": "upload", "say": ["q"], "expect": {"outcome": "declined"}}
+    assert runner.estimate_judge_calls({**base, "expect": {"outcome": "declined", "sufficiency": ["yes", "partly"]}}, cfg) == runner.estimate_judge_calls(base, cfg) + 1

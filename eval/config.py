@@ -58,6 +58,8 @@ class EvalConfig(BaseModel):
     critical_field: str = Field(min_length=1)
     login_otp: str = Field(pattern=r"^\d{6}$")
     trace_wait_seconds: float = Field(gt=0)
+    upload_wait_seconds: float = Field(default=60, gt=0)
+    upload_poll_seconds: float = Field(default=2, gt=0)
     jev: JevConfig
     metrics: MetricsConfig
     calibration: CalibrationConfig

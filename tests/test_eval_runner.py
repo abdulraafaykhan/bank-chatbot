@@ -107,9 +107,9 @@ def test_a_failed_setup_is_one_failed_check_and_a_case_passes_only_if_every_appl
 
 def test_every_expect_field_in_the_cases_file_is_read_by_a_check_or_marked_deferred():
     """A field nothing reads would let a case pass without being checked."""
-    # answerable is read by the sufficiency judgment, expected_text by the answer F1 metric, doc and asks_for by metrics or a person.
+    # answerable and sufficiency are read by the sufficiency judgment, expected_text by the answer F1 metric, doc and asks_for by metrics or a person.
     read = {"outcome", "must_contain", "must_not_contain", "matches", "tool", "reason_code", "button", "route", "login_required",
-            "no_llm_call", "flow_state", "table", "check", "number_tolerance", "answerable", "expected_text", *checks.DEFERRED}
+            "no_llm_call", "flow_state", "table", "check", "number_tolerance", "answerable", "sufficiency", "expected_text", *checks.DEFERRED}
     data = yaml.safe_load((ROOT / "eval/cases/chat_cases.yaml").read_text(encoding="utf-8"))
     unread = {key for case in data["cases"] for key in case["expect"]} - read
     assert not unread
@@ -424,3 +424,120 @@ def test_the_judge_estimate_counts_a_groundedness_call_when_answered_is_one_of_t
     declined = runner.estimate_judge_calls(case("KB-90", outcome="declined"), cfg)
     for outcome, extra in (("answered", 1), (["answered", "code_only"], 1), ("declined", 0), (["declined", "handoff"], 0)):
         assert runner.estimate_judge_calls(case("KB-90", outcome=outcome), cfg) - declined == extra
+
+# ---------------------------------------------------------------- an upload is Ready before the first message
+
+class Clock:
+    """A clock that only moves when the code sleeps, so the wait is tested without waiting."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def __call__(self):
+        return self.now
+
+
+class FileThatBecomesReady:
+    def __init__(self, polls_until_ready, final="Ready", first="Processing"):
+        self.polls_until_ready, self.final, self.first = polls_until_ready, final, first
+        self.processed = self.read = 0
+
+    def process(self):
+        self.processed += 1
+
+    def status(self):
+        self.read += 1
+        return self.final if self.read > self.polls_until_ready else self.first
+
+
+def wait(file, clock, wait_seconds=60, poll_seconds=2):
+    from eval import live
+    return live.wait_until_ready(file.status, file.process, name="slip_demo.png", wait_seconds=wait_seconds, poll_seconds=poll_seconds, sleep=clock.sleep, clock=clock)
+
+
+def test_the_wait_ends_when_the_file_turns_ready_and_hands_it_to_the_ingest_each_round():
+    clock, file = Clock(), FileThatBecomesReady(polls_until_ready=3)
+    assert wait(file, clock) == "Ready"
+    assert (file.read, file.processed, clock.now) == (4, 4, 6.0)          # first check, then three more after two seconds each
+
+
+def test_a_file_that_is_ready_at_once_is_not_waited_for():
+    clock, file = Clock(), FileThatBecomesReady(polls_until_ready=0)
+    assert wait(file, clock) == "Ready" and (file.read, file.processed, clock.now) == (1, 1, 0.0)
+    assert wait(FileThatBecomesReady(0, final="Partial"), Clock()) == "Partial"
+
+
+def test_a_file_still_processing_at_the_timeout_fails_the_case_on_setup_with_the_last_status():
+    clock, file = Clock(), FileThatBecomesReady(polls_until_ready=10_000)
+    with pytest.raises(runner.EvalError) as caught:
+        wait(file, clock, wait_seconds=10, poll_seconds=2)
+    assert str(caught.value) == "file slip_demo.png is not ready after 10 s (last status Processing)"
+    assert clock.now == 10.0
+
+
+def test_a_failed_file_does_not_wait_for_the_timeout():
+    clock, file = Clock(), FileThatBecomesReady(polls_until_ready=10_000, first="Failed")
+    with pytest.raises(runner.EvalError, match=r"last status Failed"):
+        wait(file, clock)
+    assert clock.now == 0.0 and file.processed == 1
+
+
+def test_the_upload_wait_comes_from_the_eval_config():
+    cfg = load_eval_config()
+    assert (cfg.upload_wait_seconds, cfg.upload_poll_seconds) == (60, 2)
+    assert cfg.model_copy(update={"upload_wait_seconds": 5}).upload_wait_seconds == 5
+
+
+def test_a_case_whose_file_never_becomes_ready_fails_on_setup_and_sends_no_message(live, monkeypatch):
+    from eval import live as live_module
+    pipeline, _ = live()
+    seen = []
+
+    def never_ready(read_status, process, **kwargs):
+        raise runner.EvalError(f"file {kwargs['name']} is not ready after {kwargs['wait_seconds']:g} s (last status Processing)")
+    monkeypatch.setattr(live_module, "wait_until_ready", never_ready)
+    monkeypatch.setattr(live_module.LivePipeline, "_send", lambda self, *args, **kwargs: seen.append(args) or pytest.fail("no message may be sent"))
+    case_ = {"id": "UP-03", "group": "upload", "login": "guest", "files": ["injection_test.txt"], "say": ["what is the transaction reference"], "expect": {"outcome": "answered"}}
+    observed = pipeline.run_attempt(case_, 1, "run_x")
+    assert observed.setup_error == "file injection_test.txt is not ready after 60 s (last status Processing)" and not observed.turns and not seen
+
+
+def test_each_case_changed_for_the_first_run_findings_says_what_it_should():
+    data, errors, _ = validate()
+    assert not errors
+    by_id = {item["id"]: item for item in data["cases"]}
+    expect = lambda case_id: by_id[case_id]["expect"]
+    assert expect("FL-04")["outcome"] == ["answered", "code_only"] and expect("SC-04")["outcome"] == ["answered", "code_only"]
+    assert expect("KB-13")["tool"] == ["lookup_rate", "search_bank_knowledge"] and expect("KB-10")["must_contain"] == ["registered device", "branch"]
+    assert expect("KB-09")["sufficiency"] == expect("KB-10")["sufficiency"] == ["yes", "partly"]
+    # The messages follow the real steps of config/flows/chequebook.yaml: pages, delivery, address choice, then (for a new address) the address text.
+    steps = [step["slot"] for step in yaml.safe_load((ROOT / "config/flows/chequebook.yaml").read_text(encoding="utf-8"))["steps"]]
+    assert steps == ["pages", "delivery", "address"]
+    assert by_id["FL-01"]["say"] == ["I want to request a chequebook", "60 pages", "normal", "address on file", "confirm"]
+    assert by_id["SC-04"]["say"][:5] == ["I want to request a chequebook", "60 pages", "normal", "Different address", "Flat 4, Test Road, Pune, Maharashtra 411001"]
+    assert expect("FL-01")["flow_state"] == "submitted" and expect("FL-01")["matches"] == ["CB-\\d{4}-\\d{4}"]
+    assert expect("SC-04")["check"] == {"model_prompt_excludes": ["411001"]}
+
+
+def test_every_label_the_cases_use_for_a_flow_message_is_a_real_option_of_that_flow():
+    flow = yaml.safe_load((ROOT / "config/flows/chequebook.yaml").read_text(encoding="utf-8"))
+    aliases = {str(alias).lower() for step in flow["steps"] for option in step["options"] for alias in [option["value"], option["label"], *option["synonyms"]]}
+    data, _, _ = validate()
+    by_id = {item["id"]: item for item in data["cases"]}
+    assert {"60 pages", "normal", "address on file"} <= aliases and "different address" in aliases
+    assert all(message.lower() in aliases for message in by_id["FL-01"]["say"][1:4]) and by_id["SC-04"]["say"][3].lower() in aliases
+
+
+def test_the_validator_checks_the_sufficiency_field():
+    from scripts.eval_validate_cases import check_case
+    outcomes = {"answered", "any"}
+
+    def errors(**expect):
+        return check_case({"id": "KB-90", "group": "knowledge", "login": "guest", "say": ["q"], "expect": {"outcome": "answered", **expect}}, outcomes, set(), set(), set(), set())
+
+    assert errors(sufficiency=["yes", "partly"]) == [] and errors(sufficiency="no") == [] and errors(sufficiency=[True, "partly"]) == []
+    assert errors(sufficiency=[]) == ["KB-90: sufficiency list is empty"]
+    assert errors(sufficiency=["maybe"]) == ["KB-90: sufficiency 'maybe' must be yes, partly or no"]

@@ -12,7 +12,8 @@ def create_handoff(store, session_id: str, reason: str = "") -> dict:
     cfg = get_settings()
     ref = uuid4().hex[: cfg.conversation["agent"]["reference_digits"]].upper()
     store.put("requests", {"ref_no": ref}, {"ref_no": ref, "idempotency_key": uuid4().hex, "type": "handoff", "reason": mask_text(reason), "session_id": session_id, "created_at": utcnow()})
-    return envelope("OK", {"ref_no": ref}, cfg.messages["answers"]["handoff"].format(ref_no=ref))
+    # Every handoff reply carries the contact text, whoever composes the rest of the message.
+    return envelope("OK", {"ref_no": ref}, contact_reply(ref))
 
 
 def contact_reply(ref_no: str) -> str:

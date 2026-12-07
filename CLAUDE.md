@@ -23,6 +23,7 @@ Python 3.12 via uv, venv at `.venv`. Backend FastAPI. Frontend React (Vite). Dat
 - `docs/07-tests.md` test cases and the test gates
 - `docs/08-observability.md` trace data model, instrumentation points, obs API, observability pages
 - `docs/09-ui-design.md` design system and screen specs for the chat UI and the observability UI
+- 'docs/10-evaluation.md': how to run evals, what each metric means, where results are stored
 - `config/` all limits, models, wording, prices. `prompts/` all LLM prompts.
 - `docs/archive/` old build prompts and notes. Do not read unless asked.
 

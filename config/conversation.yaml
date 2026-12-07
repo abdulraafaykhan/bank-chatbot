@@ -39,20 +39,34 @@ validation:
   rate_min: 0.1
   rate_max: 40
   tenure_max: 480
+# Words that always mean the customer's own data. A guest who uses one is asked to verify; a verified customer gets the data.
 personal:
 - balance
 - statement
 - transactions
-- cheque
-- chequebook
-- chekbook
-- debit card
 - card details
 - card info
 - card status
 - card active
-- card limit
 - batao
+# Words that mean the customer's own data only together with an owner word (personal_owners): "my card", "where is my cheque book".
+# Without one ("what is the debit card limit", "how many pages can a cheque book have") the question is about the bank and needs no login.
+personal_topics:
+- status
+- track
+- where is
+- card
+- debit card
+- cheque
+- chequebook
+- chekbook
+- account
+- request
+# A short reply to an open choice question (pages, delivery, card type) that is no question, names no valid option and no other step is a wrong
+# answer: code replies with the step's allowed options and asks again, the model and the documents are not asked.
+flow_answer:
+  max_words: 6
+  question_starts: [how, what, whats, which, when, where, why, who, can, could, does, do, is, are, will, tell, explain]
 public:
 - '?'
 - what

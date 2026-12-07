@@ -4,12 +4,22 @@ A judge check is pass or fail only when Jev is confident; a doubtful or missing 
 """
 from pathlib import Path
 
-from eval.checks import CheckResult, Observed
+from eval.checks import CheckResult, Observed, any_of
 from eval.judge import JevJudge, Judgment
 
 RELEVANCE_GROUPS = {"knowledge"}
 SUFFICIENCY_GROUPS = {"knowledge", "unanswerable", "upload"}
 GROUNDEDNESS_GROUPS = {"knowledge", "upload"}
+
+
+def wanted_sufficiency(expect: dict) -> list[str] | None:
+    """The sufficiency verdicts a case accepts: its own `sufficiency` (one value, or a list meaning any of), else yes or no from `answerable`; None when it says neither."""
+    if expect.get("sufficiency") is not None:
+        # YAML reads an unquoted yes or no as true or false.
+        return [{True: "yes", False: "no"}.get(item, item) if isinstance(item, bool) else item for item in any_of(expect["sufficiency"])]
+    if expect.get("answerable") in (True, False):
+        return ["yes" if expect["answerable"] else "no"]
+    return None
 
 
 def same_document(document: str | None, expected: str | None) -> bool:
@@ -48,15 +58,15 @@ def judge_attempt(case: dict, observed: Observed, judge: JevJudge) -> tuple[list
                 code_relevant = same_document(item.get("document"), expected)
                 agreement.append({"pair": "relevance_vs_expected_document", "jev": judgment.label, "code": code_relevant, "agree": (judgment.label == "relevant") == code_relevant})
 
-    if group in SUFFICIENCY_GROUPS and expect.get("answerable") in (True, False):
+    accepted = wanted_sufficiency(expect)
+    if group in SUFFICIENCY_GROUPS and accepted is not None:
         inputs = {"question": question, "passages": passages}
         judgment = judge.judge("sufficiency", inputs) if passages else judge.by_code("sufficiency", "no", inputs, "no passages were retrieved")
         record(judgment)
-        wanted = "yes" if expect["answerable"] else "no"
-        result = _check("judge_sufficiency", judgment, judgment.label == wanted)
+        result = _check("judge_sufficiency", judgment, judgment.label in accepted)
         checks.append(result)
         if judgment.status == "judged":
-            agreement.append({"pair": "sufficiency_vs_answerable", "jev": judgment.label, "code": wanted, "agree": judgment.label == wanted})
+            agreement.append({"pair": "sufficiency_vs_answerable", "jev": judgment.label, "code": accepted[0] if len(accepted) == 1 else accepted, "agree": judgment.label in accepted})
 
     if group in GROUNDEDNESS_GROUPS and turn.trace.get("outcome") == "answered" and passages and expect.get("no_llm_call") is not True:
         judgment = record(judge.judge("groundedness", {"question": question, "answer": turn.reply, "passages": passages}))

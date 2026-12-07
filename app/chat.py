@@ -35,6 +35,10 @@ class Chat:
         if any(name == 'start_authentication' for name, _ in registry.results):
             self.sessions.hold(session, text)
         outcome['tools_called'] = [name for name, _ in registry.results]
+        # A handoff reply is built here, not by the model: the reference, the contact text from config/contact.yaml and the handoff button.
+        handed = next((result for name, result in registry.results if name == 'escalate_to_human' and result.get('ok')), None)
+        if handed:
+            outcome.update(reply=contact_reply(handed['data']['ref_no']), offer_handoff=True)
         return self._settle(outcome, intent or self._intent(text, session), 'agent')
 
     def _intent(self, text, session=None):
@@ -125,7 +129,11 @@ class Chat:
         """True when the message asks for the customer's own account data or a service request (public questions about them are not personal)."""
         cfg = get_settings()
         owners = any(word in parsed.command for word in cfg.conversation['personal_owners'])
-        personal = any(word in parsed.command for word in cfg.conversation['personal'])
+        # Own-data words alone, topic words only with "my" (and not for an urgent matter such as a stolen card, which needs no login to escalate),
+        # and a request for a service: a bare product question is public.
+        urgent = any(re.search(rf'\b{re.escape(word)}\b', parsed.command) for word in [*cfg.router['agent']['escalation'], *cfg.unsupported['defer_words']])
+        topic = owners and not urgent and any(word in parsed.command for word in cfg.conversation['personal_topics'])
+        personal = any(word in parsed.command for word in cfg.conversation['personal']) or topic or self._requesting(parsed.command)
         if any(re.search(pattern, parsed.command) for pattern in cfg.conversation['public_question_patterns']) and not owners:
             personal = False
         if any(word in parsed.command for word in cfg.conversation['public_exceptions']) and not owners:
@@ -364,10 +372,12 @@ class Chat:
             return result
         if not ctx.personal or session.get('active_flow') or not is_verified(session):
             return None
-        shown = [word for word in cfg.conversation['personal'] if word in parsed.command]
-        entry = next((item for item in cfg.router['account_status'] if any(re.search(rf'\b{re.escape(key)}\b', parsed.command) for key in item['keywords']) and all(word in item['keywords'] for word in shown)), None)
-        if entry is None:
+        matched = [item for item in cfg.router['account_status'] if any(re.search(rf'\b{re.escape(key)}\b', parsed.command) for key in item['keywords'])]
+        # Another personal topic in the same message (a statement, transactions, the other tool) needs the agent.
+        others = [word for word in cfg.conversation['personal'] if word in parsed.command and not any(word in key for item in matched for key in item['keywords'])]
+        if len(matched) != 1 or others:
             return None
+        entry = matched[0]
         log.path('code_only', reason='account status keyword: ' + entry['id'])
         reasons.decide('code_only', 'balance' if entry['id'] == 'balance' else 'card', 'code_only')
         registry = Registry(session, self.store, message=parsed.text)

@@ -17,9 +17,10 @@ flow_start:
 flow_suffix_steps: [flow_start, account_status, app_help, upload, facts, agent, knowledge]
 
 # A tool run in code (login checked at execution time) when the customer asks only for this.
+# Only for personal wording (conversation.yaml personal, or personal_topics with "my"); a message that matches both tools, or also asks for a statement, goes to the agent.
 account_status:
   - {id: balance, keywords: [balance], tool: get_balance}
-  - {id: card_status, keywords: [card status, card details, card info, card active, card limit], tool: get_card_info}
+  - {id: card_status, keywords: [card status, card details, card info, card active, card limit, daily limit, spending limit, withdrawal limit, limit, last four, last 4, last digits, card number, expiry], tool: get_card_info}
 
 # Static answers about the app itself (wording in messages.yaml under help:). First pattern that matches wins.
 app_help:

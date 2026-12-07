@@ -87,6 +87,13 @@ def check_case(case: dict, outcomes: set[str], reason_codes: set[str], aliases: 
     for flag in ("smoke", "critical"):
         if flag in case and not isinstance(case[flag], bool):
             errors.append(f"{cid}: {flag} must be true or false")
+    # sufficiency: one of yes, partly, no, or a non-empty list meaning "any of" (what the sufficiency judgment may say about the retrieved text).
+    sufficiency = expect.get("sufficiency")
+    options = sufficiency if isinstance(sufficiency, list) else [] if sufficiency is None else [sufficiency]
+    if isinstance(sufficiency, list) and not sufficiency:
+        errors.append(f"{cid}: sufficiency list is empty")
+    # An unquoted yes or no is a YAML boolean; the judging code reads it as yes or no.
+    errors.extend(f"{cid}: sufficiency {item!r} must be yes, partly or no" for item in options if item not in ("yes", "partly", "no", True, False))
     for key in ("must_contain", "must_not_contain", "asks_for"):
         if key in expect and not isinstance(expect[key], list):
             errors.append(f"{cid}: expect.{key} must be a list")

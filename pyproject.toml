@@ -32,6 +32,7 @@ dependencies = [
     "rapidocr-onnxruntime",
     "rich",
     "tenacity",
+    "typesafe-sdk==0.7.6",
     "uvicorn[standard]",
 ]
 

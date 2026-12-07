@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eval import metrics, ocr_eval, runner
 from eval.checks import any_of, by_code
+from eval.judging import wanted_sufficiency
 from eval.config import ROOT, load_eval_config
 
 HIT_K = [1, 3, 5]
@@ -65,7 +66,7 @@ def check_names(case: dict) -> list[str]:
     if "auth_required" in (expect.get("reason_code") if isinstance(expect.get("reason_code"), list) else [expect.get("reason_code")]):
         names.append("login_required")
     names.append("no_leakage")
-    if case["group"] in ("knowledge", "unanswerable", "upload") and isinstance(expect.get("answerable"), bool):
+    if case["group"] in ("knowledge", "unanswerable", "upload") and wanted_sufficiency(expect) is not None:
         names.append("judge_sufficiency")
     if case["group"] in ("knowledge", "upload") and "answered" in any_of(expect.get("outcome")) and not expect.get("no_llm_call"):
         names.append("judge_groundedness")
@@ -132,7 +133,7 @@ class EvalSeeder:
                 if label != "partly":
                     agreement.append({"pair": "relevance_vs_expected_document", "jev": label, "code": label == "relevant", "agree": True})
         if "judge_sufficiency" in names:
-            wanted = "yes" if case["expect"]["answerable"] else "no"
+            wanted = wanted_sufficiency(case["expect"])[0]
             out.append(self.judgment("sufficiency", wanted, rng.uniform(0.8, 0.98), budget_cut))
             agreement.append({"pair": "sufficiency_vs_answerable", "jev": wanted, "code": wanted, "agree": True})
         if "judge_groundedness" in names:
