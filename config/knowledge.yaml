@@ -64,6 +64,7 @@ retrieval:
   index_wait_seconds: 180
   index_poll_seconds: 3
   tenure_max_months: 480
+  rate_years_from_months: 36         # a tenure of at least this many months, and whole years, is stated in years (240 -> 20 years); shorter ones in months
   rate_keys: [rate_percent, fee_percent, amount_paise]
   # Words that say nothing about which section of a file answers a question.
   stopwords: [a, an, and, are, about, any, as, at, be, by, can, do, does, document, file, for, from, have, how, i, in, is, it, me, my, of, "on", or, say, says, specifically, tell, that, the, there, this, to, what, which, with, you]
@@ -110,6 +111,16 @@ messages:
   chunks_partial: "Only the chunks within your upload allowance were processed."
   quota_wait: "Upload processing is waiting for the embedding budget; bank questions remain available."
   missing_dimensions: "Please provide: {fields}."
+  # Rate answers (app/rag.py lookup_rate): every answer states the tenure and segment of the row it used; a tenure or segment the table lacks is said, not replaced.
+  rate_line: "{product}{qualifiers}: {value} (effective {effective_date})."
+  rate_tenure_months: "{n} months"
+  rate_tenure_years: "{n} years"
+  rate_segment: "{segment} segment"
+  rate_for_tenure: " for {tenure}"
+  rate_join: " and "
+  rate_value: {rate_percent: "{value}%", fee_percent: "{value}% fee", amount_paise: "{value}"}
+  tenure_not_listed: "{product} rates are listed for {tenures}, not for {asked}."
+  segment_not_listed: "{product} rates{tenure} are listed for the {segments} segment, not for the {segment} segment."
   not_found: "No matching information was found."
   upload_limit: "The session upload allowance has been reached."
   inaccessible: "This file is unavailable for this session."

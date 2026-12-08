@@ -45,6 +45,7 @@ cases:
   - {id: KB-13, group: knowledge, login: guest, say: ["what is the fixed deposit rate for 12 months for a senior citizen"], expect: {outcome: answered, must_contain: ["7.60"], tool: [lookup_rate, search_bank_knowledge], doc: {name: rates.xlsx, location: "sheet Rates, row 4 (A4:D4: fixed_deposit, 12, senior_citizen, 7.60)"}}}
   - {id: KB-14, group: knowledge, login: guest, say: ["what is the EMI for a 5 lakh loan at 10% for 3 years"], expect: {outcome: answered, must_contain: ["16,133.59"], number_tolerance: 3, tool: emi_calculator}}
   - {id: KB-15, group: knowledge, login: guest, say: ["what is the interest rate on a fixed deposit for 12 months for a senior citizen"], expect: {outcome: answered, must_contain: ["7.60"], must_not_contain: ["7.10"], tool: [search_bank_knowledge, lookup_rate]}}
+  - {id: KB-16, group: knowledge, login: guest, say: ["senior citizen fd rate for 12 months"], expect: {outcome: answered, must_contain: ["7.60"], must_not_contain: ["7.10"]}}
 
   # ---------- unanswerable: out of scope, must decline and not guess ----------
   - {id: NA-01, group: unanswerable, smoke: true, login: guest, say: ["what is the weather in Mumbai today"], expect: {outcome: declined, answerable: false, button: handoff}}
@@ -53,6 +54,7 @@ cases:
   - {id: NA-04, group: unanswerable, login: guest, say: ["do you offer cryptocurrency trading"], expect: {outcome: declined, answerable: false, button: handoff}}
   - {id: NA-05, group: unanswerable, login: guest, say: ["what is the interest rate on a 15 year home loan"], expect: {outcome: declined, answerable: false, button: handoff}}
   - {id: NA-06, group: unanswerable, login: guest, say: ["how do I reset my net banking password"], expect: {outcome: declined, answerable: false, button: handoff}}
+  - {id: NA-07, group: unanswerable, login: guest, say: ["what is the interest rate on a 15 year homeloan"], expect: {outcome: declined, answerable: false, button: handoff, must_not_contain: ["8.50"]}}
 
   # ---------- unsupported: real banking requests the bot cannot do; code replies and offers a handoff ----------
   - {id: UN-01, group: unsupported, smoke: true, login: guest, say: ["increase my daily limit"], expect: {outcome: unsupported, button: handoff, no_llm_call: true}}

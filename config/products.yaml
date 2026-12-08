@@ -11,3 +11,12 @@ products:
   cheque_book:       {label: "Cheque book",          aliases: [chequebook, checkbook],                    dims: []}
   fees_and_charges:  {label: "Fees and charges",     aliases: [charges, fees, "service charges"],         dims: [segment]}
 segments: [general, senior_citizen, staff, nri]
+# Names match in a normalised form (case, spaces, hyphens, plurals ignored); a name this long or longer also matches with one typo (app/names.py).
+name_match: {typo_min_chars: 6}
+# How a customer names a tenure and a segment. A rate lookup takes both from the message, so it never ignores what was named (app/rag.py named_dims).
+tenure_units: {years: 12, year: 12, yrs: 12, yr: 12, months: 1, month: 1, mos: 1, mo: 1}
+segment_words:
+  senior_citizen: ["senior citizen", "senior citizens", senior, pensioner]
+  staff: [staff, employee]
+  nri: [nri, "non resident"]
+  general: [general]

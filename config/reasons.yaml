@@ -37,6 +37,8 @@ turn_reasons:
   forbidden_request: {severity: info, sentence: "The message asked for private instructions or card data, so it was refused."}
   message_rejected: {severity: info, sentence: "The message was empty or longer than the allowed length."}
   upload_limit: {severity: info, sentence: "More files were attached to one message than the chat allows."}
+  rate_not_listed: {severity: info, sentence: "The customer named a tenure or segment the rate table does not list, so the assistant said which ones are listed instead of giving another row's rate, and offered a person."}
+  unreadable_image: {severity: warning, sentence: "The customer's file had no readable text, so the assistant said so instead of guessing."}
   handoff_requested: {severity: info, sentence: "The customer asked for a person or the situation needed one (for example a lost card)."}
 
 # Plain words for a limit a trace hit (obs limits_hit) that has no reason code of its own. {tokens} and {budget} are the estimated size of the
@@ -45,7 +47,7 @@ limits_hit:
   agent.prompt_token_budget: {severity: warning, sentence: "The prompt sent to the model (system prompt, tool descriptions and history) was about {tokens} estimated tokens, over the {budget} the agent is meant to stay within. The reply was still produced; the trace is marked partial only to flag the size."}
 
 # The runner's configured decline keys and the reason each one means.
-decline_codes: {not_found: no_match, not_found_own: no_match, unverified_number: number_check_failed, limit_reached: limit_reached}
+decline_codes: {not_found: no_match, not_found_own: no_match, unverified_number: number_check_failed, unverified_number_own: number_check_failed, limit_reached: limit_reached}
 # Reply reasons that are failures rather than answers or declines.
 error_replies: [retry_later, invalid_argument, upstream_error, rate_limited]
 

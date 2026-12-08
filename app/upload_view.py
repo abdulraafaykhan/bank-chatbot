@@ -29,6 +29,12 @@ def wants_contents(text: str) -> bool:
     return any(re.search(rf'\b{re.escape(word)}\b', lowered) for word in get_settings().router['upload']['show_words'])
 
 
+def wants_summary(text: str) -> bool:
+    """True when the customer asks for a summary or overview of the whole file."""
+    lowered = text.lower()
+    return any(re.search(rf'\b{re.escape(word)}\b', lowered) for word in get_settings().router['upload']['summary_words'])
+
+
 def choose(rows: list[dict], text: str) -> tuple[str, dict | None]:
     """('ok', document) | ('ask', None) when several files fit | ('processing', None) | ('none', None)."""
     ready = [row for row in rows if row.get('attachment', {}).get('status') in READY]
@@ -68,6 +74,20 @@ def items(rows: list[dict], document: dict) -> list[dict]:
     return [{'n': number, 'label': 'your file', 'doc_id': document['doc_id'], 'doc_title': document['filename'], 'page': row.get('page_start'), 'effective_date': '',
              'body': _body(row), 'text': get_settings().conversation['agent']['source_wrapper'].format(n=number, label='your file', doc_title=document['filename'], page=row.get('page_start'), effective_date='', text=row['text'])}
             for number, row in enumerate(rows, 1)]
+
+
+def summary_items(rows: list[dict], document: dict) -> list[dict]:
+    """The file's sections in order, cut to the context budget (the last one is trimmed), as numbered passages."""
+    cfg = get_settings()
+    per_token, used, kept = cfg.chunking['chars_per_token'], 0, []
+    for row in rows:
+        room = cfg.retrieval['context_token_budget'] - used
+        if room <= 0:
+            break
+        text = row['text'][:room * per_token]
+        kept.append({**row, 'text': text})
+        used += estimate_tokens(text)
+    return items(kept, document)
 
 
 def _clean_label(label: str) -> str:

@@ -16,7 +16,7 @@ from app.ingest.models import digest, utcnow
 from app.log import log, mask_text, mask_payload
 from app.money import calculate_emi, format_money, rupees_to_paise
 from app.reasons import note
-from app.rag import envelope, lookup_rate, search_knowledge
+from app.rag import envelope, lookup_rate, named_dims, search_knowledge
 from app.session import Sessions, is_verified
 from app.uploads import UploadService
 
@@ -316,7 +316,7 @@ class Registry:
             'search_my_documents': (MySearch, lambda **args: search_knowledge(**args, namespace='user', owner_key=self.session['session_id'], store=self.store, embeddings=self.embeddings)),
             'list_my_documents': (Empty, self.files),
             'delete_my_documents': (Delete, self.delete),
-            'lookup_rate': (Rate, lambda **args: lookup_rate(**args, store=self.store)),
+            'lookup_rate': (Rate, self.rate),
             'emi_calculator': (EMI, self.emi),
             'start_authentication': (Auth, lambda reason: self.sessions.start(self.session)),
             'escalate_to_human': (Reason, self.handoff),
@@ -330,6 +330,14 @@ class Registry:
             'flow_cancel': (Reason, lambda reason='': self.flows.cancel(self.session)),
         }
         return {name: BoundTool(name, schema, callback, self) for name, (schema, callback) in definitions.items()}
+
+    def rate(self, **args):
+        """The tenure and segment the customer named in this message win over the model's arguments: a lookup never ignores them."""
+        for field, value in named_dims(self.message).items():
+            if args.get(field) != value:
+                log.step('TOOL', 'rate argument taken from the customer message', field=field, model=args.get(field), customer=value, why='a rate lookup must not ignore a tenure or segment the customer named')
+                args[field] = value
+        return lookup_rate(**args, store=self.store)
 
     def set_slots(self, name, **args):
         address = args.get('address')

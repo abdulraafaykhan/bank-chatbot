@@ -13,7 +13,7 @@ from app.ingest.models import utcnow
 from app.ingest.store import Store
 from app.log import log, mask_text, traced
 from app.prepass import extract
-from app.rag import envelope
+from app.rag import envelope, named_dims, named_products, rate_stated
 from app.reasons import note
 from app.session import Sessions, is_verified
 from app.tools.registry import Registry
@@ -39,6 +39,16 @@ class Chat:
         handed = next((result for name, result in registry.results if name == 'escalate_to_human' and result.get('ok')), None)
         if handed:
             outcome.update(reply=contact_reply(handed['data']['ref_no']), offer_handoff=True)
+        unlisted = next((result for name, result in registry.results if name == 'lookup_rate' and result['data'].get('not_listed')), None)
+        if unlisted:
+            # The customer named a tenure or segment the rate table does not list: code says what is listed, whatever the model wrote, and offers a person.
+            note('rate_not_listed', listed=unlisted['data'].get('listed_tenure_months') or unlisted['data'].get('listed_segments'))
+            outcome.update(reply=unlisted['display'], citations=[], offer_handoff=True)
+        else:
+            for name, result in registry.results:
+                # Every rate answer states the tenure and segment of its row; a reply that does not gets the code-built line added.
+                if name == 'lookup_rate' and result['ok'] and not rate_stated(outcome['reply'], result['data']['dims']):
+                    outcome['reply'] += '\n' + result['display']
         return self._settle(outcome, intent or self._intent(text, session), 'agent')
 
     def _intent(self, text, session=None):
@@ -430,11 +440,13 @@ class Chat:
             note('upload_ambiguous')
             session['pending_upload'] = {'question': parsed.text}
             return self._code_only('upload', texts['which'].format(names=', '.join(row['filename'] for row in rows)))
-        if upload_view.wants_contents(question):
+        if upload_view.wants_contents(question) and not upload_view.wants_summary(question):
             log.path('code_only', reason='upload contents rendered from the stored extraction')
             reasons.decide('code_only', 'upload_show', 'code_only')
             with log.span('API', 'code only reply', type='code_only', handler='upload_render', doc=document['doc_id']):
                 reply = upload_view.render(self.store, document)
+            if reply == texts['empty']:
+                note('unreadable_image', doc=document['doc_id'])
             return {'reply': reply, 'citations': [], 'tools_called': [], 'history_text': texts['history_stub'].format(name=document['filename'])}
         return self._upload_answer(ctx, document, question)
 
@@ -443,7 +455,16 @@ class Chat:
         log.path('rag', reason='question about the customer\'s own file: one model call without tools')
         registry = Registry(session, self.store, embeddings=self.embeddings, message=question)
         rows = upload_view.sections(self.store, document)
-        if upload_view.tokens(rows) <= cfg.router['upload']['whole_file_tokens']:
+        if not rows:
+            # Nothing was read from the file: say so and say why in the trace, instead of searching an empty file.
+            reasons.decide('code_only', 'upload_question', 'code_only')
+            note('unreadable_image', doc=document['doc_id'])
+            return self._code_only('upload', cfg.messages['file_view']['empty'])
+        if upload_view.wants_summary(question):
+            # A summary reads the file's own sections in order; matching the word "summarize" against the text would find nothing.
+            items = upload_view.summary_items(rows, document)
+            registry.results.append(('search_my_documents', envelope('OK', {'items': items})))
+        elif upload_view.tokens(rows) <= cfg.router['upload']['whole_file_tokens']:
             items = upload_view.items(rows, document)
             registry.results.append(('search_my_documents', envelope('OK', {'items': items})))
         else:
@@ -483,6 +504,28 @@ class Chat:
                     reasons.decide('code_only', 'knowledge', 'code_only')
                     line = slot_line(step).lstrip('- ')
                     return self._code_only('facts', cfg.messages['help']['facts'].format(title=flow['title'], line=line), facts=name + '.' + step['slot'])
+
+    def _step_rate(self, ctx):
+        """A rate question that names a product and a tenure or segment is checked in code: when the table has no such row, code says what is listed and offers a person.
+
+        Anything else (a row exists, a detail is missing, no product named) goes on to the agent, which answers from the table or the documents."""
+        cfg, text = get_settings(), ctx.parsed.text
+        rules = cfg.router['rate']
+        words = ctx.normalized.split()
+        if ctx.personal or not any(word in words for word in rules['words']) or any(word in words for word in rules['not_a_rate_question']):
+            return None
+        products, named = named_products(text), named_dims(text)
+        if len(products) != 1 or not named:
+            return None
+        registry = Registry(ctx.session, self.store, message=text)
+        with log.span('API', 'code only reply', type='code_only', handler='rate_check', product=products[0]):
+            found = registry.tools['lookup_rate'].invoke({'product': products[0], **named})
+        if not found['data'].get('not_listed'):
+            return None
+        log.path('code_only', reason='rate row not listed: ' + found['data']['not_listed'])
+        note('rate_not_listed', listed=found['data'].get('listed_tenure_months') or found['data'].get('listed_segments'))
+        reasons.decide('declined', 'rate', 'code_only')
+        return {'reply': found['display'], 'citations': [], 'tools_called': ['lookup_rate'], 'offer_handoff': True}
 
     def _step_agent(self, ctx):
         """Rates, EMI, statements, service requests and escalation need tools; they keep the agent loop."""

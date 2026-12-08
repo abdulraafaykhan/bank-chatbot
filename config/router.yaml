@@ -2,8 +2,8 @@
 # A step that returns nothing passes the message to the next one. A message nothing else claims goes to the knowledge path.
 # Steps: greeting (smalltalk), command (logout), guard (forbidden wording, attachment limits), flow (login code and open request),
 # flow_start (a request for a cheque book or debit card starts in code, triggers in config/flows/*.yaml), account_status (balance and card details by keyword, or the login prompt for a guest), unsupported, app_help, upload,
-# facts (service options from config/flows), agent (rates, EMI, statements, service requests, escalation), knowledge.
-order: [greeting, command, guard, flow, flow_start, account_status, unsupported, app_help, upload, facts, agent, knowledge]
+# facts (service options from config/flows), rate (a rate for a tenure or segment the table lacks), agent (rates, EMI, statements, service requests, escalation), knowledge.
+order: [greeting, command, guard, flow, flow_start, account_status, unsupported, app_help, upload, facts, rate, agent, knowledge]
 # rag_first: retrieve in code, then ONE model call with no tools. agent: the older tool loop for every unmatched message.
 knowledge_path: rag_first
 # After these steps an open request still ends the reply with its next question.
@@ -14,7 +14,7 @@ flow_start:
   question_starts: [can, could, may, does, do, is, are, will, would, should]
   request_subjects: [i, we, you]
   not_a_request: [how, what, whats, when, where, why, which, who, know, ask, asking, understand, about, tell, explain, difference, fee, fees, charge, charges, cost, maximum, minimum, limit, status, track, cancel, block, activate, pin, change]
-flow_suffix_steps: [flow_start, account_status, app_help, upload, facts, agent, knowledge]
+flow_suffix_steps: [flow_start, rate, account_status, app_help, upload, facts, agent, knowledge]
 
 # A tool run in code (login checked at execution time) when the customer asks only for this.
 # Only for personal wording (conversation.yaml personal, or personal_topics with "my"); a message that matches both tools, or also asks for a statement, goes to the agent.
@@ -32,6 +32,8 @@ app_help:
 # A message that points at the customer's own upload. Without an upload in the session these never match.
 upload:
   pointers: ['\b(this|that|attached|uploaded|my)\s+(file|document|doc|pdf|image|picture|photo|screenshot|attachment|slip|receipt)\b', '\b(attached|uploaded|attachment)\b', '\b(screenshot|image|picture|photo)\b', '\bthis (says|shows|means|one)\b']
+  # Asking for a summary or overview of the whole file: answered from the file's own sections in order, not from keyword matches.
+  summary_words: [summarize, summarise, summary, overview, "main points", "key points", gist, "what is this about", "what's this about", "what does it say", "what does this say", "tell me about this"]
   # Asking to see the contents (rendered in code, no model) rather than a question about them.
   show_words: [show, extract, list, tabulate, tabular, table, display, read out, give me, info, details, contents, transcribe, "what is in", "whats in", "what's in"]
   latest_words: [latest, last, recent, newest, previous]
@@ -49,6 +51,12 @@ facts:
     pages: [pages, page, leaves, leaf]
     card_type: [type, types]
     address: [address]
+
+# A rate question that names a product and a tenure or segment is checked in code before the agent: when the table has no such row, code says which tenures
+# or segments are listed and offers a person. Everything else goes on to the agent. Not for EMI questions.
+rate:
+  words: [rate, rates, interest]
+  not_a_rate_question: [emi, installment, instalment, calculate, calculator, eligibility, eligible]
 
 # Messages that need tools or exact data: rates, EMI, escalation, file management. Personal requests also go here once login is done.
 agent:

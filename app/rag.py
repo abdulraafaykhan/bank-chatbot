@@ -13,6 +13,8 @@ from app.ingest.embeddings import Embeddings
 from app.ingest.store import Store
 from app.log import log, mask_text, traced
 from app.llm import QuotaExceeded
+from app.money import format_money
+from app.names import phrase_in, same_name, tokens, within_one
 
 
 class SearchArgs(BaseModel):
@@ -45,6 +47,9 @@ def expand_query(query: str) -> str:
     rules = get_settings().knowledge["retrieval"]
     seen = lambda term: re.search(rf"\b{re.escape(term.lower())}\b", query.lower())
     extra = [term for group in rules["query_synonyms"] if any(seen(term) for term in group) for term in group if not seen(term)]
+    # "homeloan" and "home-loan" match no word of the text index: a product named in any spelling also searches for its label.
+    labels = [get_settings().products["products"][product]["label"] for product in named_products(query)]
+    extra += [label for label in labels if not seen(label)]
     return " ".join([query, *dict.fromkeys(extra)])[: rules["max_query_chars"]]
 
 
@@ -316,6 +321,88 @@ def _best_sections(store, filters, query, limit):
     return items
 
 
+def product_names() -> dict[str, list[str]]:
+    """Every name a product goes by: its id, label and aliases (config/products.yaml) and the members of any query synonym group that holds one of them."""
+    cfg = get_settings()
+    groups, names = cfg.knowledge["retrieval"]["query_synonyms"], {}
+    for product, entry in cfg.products["products"].items():
+        own = [product.replace("_", " "), entry["label"], *entry["aliases"]]
+        joined = lambda name: "".join(tokens(name))
+        names[product] = [*own, *(member for group in groups if any(same_name(joined(member), joined(name)) for member in group for name in own) for member in group)]
+    return names
+
+
+def named_products(text: str) -> list[str]:
+    """The products a message names, whatever the spacing, case, hyphens, plural or one-letter typo ("homeloan", "home-loans", "FD")."""
+    return [product for product, names in product_names().items() if any(phrase_in(text, name) for name in names)]
+
+
+def named_dims(text: str) -> dict:
+    """The tenure (in months) and segment a customer named in a message; empty when they named none (words in config/products.yaml).
+
+    "15 year", "15-year", "15yrs", "15 yr", "180 months" and a one-letter typo of the unit all read the same way."""
+    cfg, found = get_settings().products, {}
+    units = cfg["tenure_units"]
+    for number, word in re.findall(r"(?<![\d.])(\d{1,3})\s*-?\s*([a-z]+)", text.lower()):
+        unit = word if word in units else next((name for name in units if len(name) >= 4 and within_one(word, name)), None)
+        if unit:
+            found["tenure_months"] = int(number) * units[unit]
+            break
+    segment = next((name for name, words in cfg["segment_words"].items() if any(phrase_in(text, word) for word in words)), None)
+    if segment:
+        found["segment"] = segment
+    return found
+
+
+def tenure_text(months: int) -> str:
+    knowledge = get_settings().knowledge
+    if months % 12 == 0 and months >= knowledge["retrieval"]["rate_years_from_months"]:
+        return knowledge["messages"]["rate_tenure_years"].format(n=months // 12)
+    return knowledge["messages"]["rate_tenure_months"].format(n=months)
+
+
+def join_words(words: list[str]) -> str:
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + get_settings().knowledge["messages"]["rate_join"] + words[-1]
+
+
+def rate_statement(product: str, row: dict) -> str:
+    """The rate in words, built by code from the row it came from: product, tenure, segment, value and date."""
+    cfg = get_settings()
+    messages, dims = cfg.knowledge["messages"], row["dims"]
+    parts = [tenure_text(dims["tenure_months"]) if "tenure_months" in dims else "", messages["rate_segment"].format(segment=dims["segment"].replace("_", " ")) if "segment" in dims else ""]
+    shown = [messages["rate_value"][key].format(value=format_money(int(value)) if key == "amount_paise" else value) for key, value in row["values"].items() if key in messages["rate_value"]]
+    return messages["rate_line"].format(product=cfg.products["products"][product]["label"], qualifiers="".join(", " + part for part in parts if part), value=", ".join(shown), effective_date=row["effective_date"])
+
+
+def rate_stated(reply: str, dims: dict) -> bool:
+    """True when a reply already names the tenure and segment of the rate row it is about."""
+    text = reply.lower()
+    months = dims.get("tenure_months")
+    if months and not (re.search(rf"\b{months}[ -]?months?\b", text) or months % 12 == 0 and re.search(rf"\b{months // 12}[ -]?(?:years?|yrs?)\b", text)):
+        return False
+    words = get_settings().products["segment_words"].get(dims.get("segment"), [])
+    return not dims.get("segment") or any(re.search(rf"\b{re.escape(word)}\b", text) for word in [*words, dims["segment"].replace("_", " ")])
+
+
+def _not_listed(store, query: dict, product: str, tenure_months, segment):
+    """No row matches: say which tenures (or segments) the table lists for this product instead of answering from another row."""
+    cfg = get_settings()
+    messages, label = cfg.knowledge["messages"], cfg.products["products"][product]["label"]
+    every = store.find("rate_rows", {key: value for key, value in query.items() if key not in {"dims.tenure_months", "dims.segment"}})
+    tenures = sorted({row["dims"]["tenure_months"] for row in every if "tenure_months" in row["dims"]})
+    if tenure_months is not None and tenures and tenure_months not in tenures:
+        display = messages["tenure_not_listed"].format(product=label, tenures=join_words([tenure_text(months) for months in tenures]), asked=tenure_text(tenure_months))
+        return envelope("NOT_FOUND", {"not_listed": "tenure", "listed_tenure_months": tenures}, display)
+    if segment is not None:
+        same = [row for row in every if tenure_months is None or row["dims"].get("tenure_months") == tenure_months]
+        segments = sorted({row["dims"]["segment"] for row in same if "segment" in row["dims"]})
+        if segments and segment not in segments:
+            tenure = messages["rate_for_tenure"].format(tenure=tenure_text(tenure_months)) if tenure_months is not None else ""
+            display = messages["segment_not_listed"].format(product=label, tenure=tenure, segments=join_words([name.replace("_", " ") for name in segments]), segment=segment.replace("_", " "))
+            return envelope("NOT_FOUND", {"not_listed": "segment", "listed_segments": segments}, display)
+    return envelope("NOT_FOUND")
+
+
 @traced('RAG', 'lookup rate', type='lookup_rate')
 def lookup_rate(
     product: str,
@@ -366,7 +453,7 @@ def lookup_rate(
             <= row["dims"].get("amount_max_rupees", amount_rupees)
         ]
     if not rows:
-        return envelope("NOT_FOUND")
+        return _not_listed(store, query, product, tenure_months, segment)
     missing = [
         field
         for field in cfg.products["products"][product]["dims"]
@@ -400,8 +487,10 @@ def lookup_rate(
         "OK",
         {
             "rate": latest["values"],
+            "dims": latest["dims"],
             "effective_date": latest["effective_date"],
             "source": latest["source"],
             "row": latest["raw"],
         },
+        rate_statement(product, latest),
     )

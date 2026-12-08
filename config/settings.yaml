@@ -186,6 +186,10 @@ verify:
   year_range: [1990, 2100]      # a bare whole number in this range is a year, not a quantity
   show_sources_max: 2           # passages shown when a reply fails the check and cannot be repaired
   show_source_chars: 700
+  # A passage is only quoted when it holds at least this share of the question's distinctive words (stop words and the generic words below do not count)
+  # and every number the question names.
+  show_sources_min_term_share: 0.5
+  show_sources_generic_words: [available, right, now, current, currently, latest, today, please, tell, information, details, know, want, need, give, show, help, like, get]
   date_patterns:                # removed before numbers are read: dates are not quantities
     - '\b\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}\b'
     - '\b\d{4}-\d{2}-\d{2}\b'

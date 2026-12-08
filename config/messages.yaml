@@ -44,6 +44,7 @@ answers:
   not_found: "I don't have that information in the bank's documents. Would you like me to connect you with our team?"
   not_found_own: "I couldn't find that in your uploaded file. Could you rephrase it or name the section you mean? Would you like me to connect you with our team?"
   unverified_number: "I couldn't confirm that figure against our documents, so I won't guess. Would you like me to connect you with our team?"
+  unverified_number_own: "I couldn't confirm that figure against your file, so I won't guess. Would you like me to connect you with our team?"
   # One preface per reason and source, shown above the source text when a reply fails verification (the customer's own file is never "our documents").
   show_sources:
     number_bank: "I couldn't verify my summary against the source, so here is what the bank's documents say:"

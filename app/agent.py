@@ -25,6 +25,7 @@ from app import reasons
 from app.tools.registry import BoundTool
 from app.usage import meter, session_context
 from app.log import log, mask_text, mask_payload, traced
+from app.names import question_terms, term_share
 from app.verify import check, canonical_citations
 
 def _count(value) -> int:
@@ -505,6 +506,14 @@ class Runner:
             return None
         reason = 'number' if errors['numbers'] else 'citation'
         bank = [item for item in chosen if item.get('label') != 'your file']
+        # Only passages that hold the question's distinctive words are quoted; unrelated ones would read as an answer.
+        ignored = {*cfg.knowledge['retrieval']['stopwords'], *rules['show_sources_generic_words']}
+        terms = question_terms(registry.message, ignored)
+        related = [item for item in bank if term_share(terms, item.get('body') or item['text']) >= rules['show_sources_min_term_share']]
+        if bank and not related and len(bank) == len(chosen):
+            log.step('VERIFY', 'no passage holds the question\'s words; configured decline', terms=terms, why='unrelated passages are not quoted')
+            return self._decline('not_found')
+        bank = related
         parts = []
         for item in bank:
             body = item.get('body') or item['text']
@@ -529,6 +538,8 @@ class Runner:
         if reply is None and registry.steps >= cfg.agent['max_steps']:
             log.trace(limits_hit=['agent.max_steps'])
             return self._decline('limit_reached')
+        # The customer's own file is never "the bank's documents" in a reply.
+        own = any(name == 'search_my_documents' for name, _ in registry.results) and not any(name == 'search_bank_knowledge' for name, _ in registry.results)
         if reply is None:
             log.trace(error_summary='every configured agent model failed')
             reasons.note('model_failed')
@@ -561,7 +572,7 @@ class Runner:
             fixed = self._repair(reply, errors, registry)
             log.trace(number_check={'passed': fixed is not None, 'repaired': True})
             if fixed is None:
-                return self._show_sources(registry, reply, errors) or self._decline('unverified_number')
+                return self._show_sources(registry, reply, errors) or self._decline('unverified_number_own' if own else 'unverified_number')
             reply = fixed
         reply = canonical_citations(reply)
         guarded = self._guard(reply)
@@ -573,7 +584,7 @@ class Runner:
             code = next((result['code'] for _, result in reversed(registry.results) if result['code'] in cfg.messages['errors']), None)
             if code:
                 return {'reply': cfg.messages['errors'][code], 'citations': [], 'usage': self.usage, 'reason': code.lower()}
-            return self._decline('not_found')
+            return self._decline('not_found_own' if own else 'not_found')
         reply = guarded
         # Only passages the reply cites are returned: none cited means no Sources line.
         cited = set(re.findall(r'\[(\d+)\]', reply))

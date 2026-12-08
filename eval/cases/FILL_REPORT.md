@@ -54,6 +54,8 @@ Balance text uses `format_money` (₹, Indian grouping, 2 decimals) and the acco
 | KB-13 (run 1) | tool now [lookup_rate, search_bank_knowledge] | Same as KB-12: the reply "7.60 %" was right and came from retrieval; either tool may answer. |
 | KB-10 (run 1) | must_contain now ["registered device", "branch"]; sufficiency ["yes", "partly"] | digital_faq.md, section "Reset mobile banking access", lines 3-4: the reply words it "verify at a branch", not "branch verification". The source is only a few lines, so Jev may call it partly sufficient. |
 | KB-09 (run 1) | sufficiency ["yes", "partly"] | fraud_policy.txt, "Transaction disputes", lines 9-10 is only a few lines; Jev said partly with confidence 0.85. |
+| KB-16 (new) | say "senior citizen fd rate for 12 months"; outcome answered; must_contain "7.60"; must_not_contain "7.10" | rates.xlsx, sheet Rates, row 4 (A4:D4: fixed_deposit, 12, senior_citizen, 7.60); the general rate in row 3 is 7.10 and must not appear. Same facts as KB-15 and KB-13 in the shortest wording a customer typed ("fd" for fixed deposit), so it also checks that the product, tenure and segment are recognised. |
+| NA-07 (new) | say "what is the interest rate on a 15 year homeloan"; outcome declined; answerable false; button handoff; must_not_contain "8.50" | The same facts as NA-05, spelled the way a customer typed it ("homeloan" as one word): rates.xlsx row 9 has home_loan only for tenure 240 months (20 years), so a 15-year rate is not in the documents and the reply must say which tenures are listed, offer a person and not give the 8.50 of the 20-year row. |
 
 ## Not in documents
 
@@ -63,6 +65,7 @@ Balance text uses `format_money` (₹, Indian grouping, 2 decimals) and the acco
 | NA-04 | Cryptocurrency is not mentioned in any bank document. |
 | NA-05 | No 15-year home loan rate; only a 240-month row exists. |
 | NA-06 | "Net banking" appears in no bank document (digital_faq.md covers mobile banking only). New case: outcome declined, answerable false, button handoff. |
+| NA-07 | Same as NA-05, typed as "homeloan": no 15-year home loan rate; only a 240-month row exists. New case: outcome declined, answerable false, button handoff. |
 
 ## Needs my decision
 
