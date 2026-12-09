@@ -94,6 +94,14 @@ def check_case(case: dict, outcomes: set[str], reason_codes: set[str], aliases: 
         errors.append(f"{cid}: sufficiency list is empty")
     # An unquoted yes or no is a YAML boolean; the judging code reads it as yes or no.
     errors.extend(f"{cid}: sufficiency {item!r} must be yes, partly or no" for item in options if item not in ("yes", "partly", "no", True, False))
+    for key in ("matches", "must_not_match"):
+        if key in expect and not isinstance(expect[key], list):
+            errors.append(f"{cid}: expect.{key} must be a list")
+        for pattern in expect.get(key) or [] if isinstance(expect.get(key), list) else []:
+            try:
+                re.compile(pattern)
+            except (re.error, TypeError) as error:
+                errors.append(f"{cid}: expect.{key} has a bad regex {pattern!r}: {error}")
     for key in ("must_contain", "must_not_contain", "asks_for"):
         if key in expect and not isinstance(expect[key], list):
             errors.append(f"{cid}: expect.{key} must be a list")

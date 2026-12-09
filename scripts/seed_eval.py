@@ -36,7 +36,7 @@ RECIPES = [
     ("run_fixture_3", "smoke", 2, {"KB-04": ["must_contain"], "AC-03": ["login_required"]}, ["KB-12"], [], True),
     ("run_fixture_4", "all", 1, {"KB-06": ["must_contain"], "KB-11": ["judge_groundedness"], "AC-05": ["tool_called"], "UP-08": ["reason_code"]}, ["KB-08", "KB-13"], ["SC-04"], False),
 ]
-CHECKS = {"must_contain": "must_contain", "must_not_contain": "must_not_contain", "tool": "tool_called", "reason_code": "reason_code", "matches": "matches", "flow_state": "flow_state",
+CHECKS = {"must_contain": "must_contain", "must_not_contain": "must_not_contain", "tool": "tool_called", "reason_code": "reason_code", "matches": "matches", "must_not_match": "must_not_match", "flow_state": "flow_state",
           "no_llm_call": "no_llm_call", "table": "table"}
 
 

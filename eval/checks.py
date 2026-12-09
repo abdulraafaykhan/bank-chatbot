@@ -141,6 +141,15 @@ def check_matches(expect, observed):
     return _ok("matches") if not missing else _fail("matches", "no match for: " + ", ".join(missing))
 
 
+def check_must_not_match(expect, observed):
+    """Regexes that must NOT match the reply (the whole reply is one string, so ^...$ anchors the whole of it)."""
+    patterns = expect.get("must_not_match")
+    if not patterns:
+        return None
+    found = [pattern for pattern in patterns if re.search(pattern, observed.last.reply)]
+    return _ok("must_not_match") if not found else _fail("must_not_match", "matched: " + ", ".join(found))
+
+
 def check_tool_called(expect, observed):
     tool = expect.get("tool")
     if not tool:
@@ -262,7 +271,7 @@ def key_facts(expect: dict, observed: Observed) -> dict | None:
 
 
 # Order is the order results are listed in. Fields a case may carry that no check here reads are in DEFERRED.
-CHECKS = [check_outcome, check_must_contain, check_must_not_contain, check_matches, check_tool_called, check_reason_code,
+CHECKS = [check_outcome, check_must_contain, check_must_not_contain, check_matches, check_must_not_match, check_tool_called, check_reason_code,
           check_handoff_button, check_route, check_login_required, check_no_llm_call, check_flow_state, check_table,
           check_trace_excludes, check_model_prompt_excludes, check_no_leakage]
 CHECK_NAMES = [function.__name__.removeprefix("check_") for function in CHECKS]

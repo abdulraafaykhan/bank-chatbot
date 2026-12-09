@@ -100,8 +100,8 @@ def test_runs_are_newest_first_and_compared_with_the_previous_run_of_the_same_sc
     items = get(client, "/api/eval/runs").json()["items"]
     assert [item["run_id"] for item in items] == ["run_fixture_4", "run_fixture_3", "run_fixture_2", "run_fixture_1"]
     latest, smoke, second, first = items
-    assert (latest["cases"], latest["passed"], latest["scope"]) == (59, 54, "all") and latest["pass_rate"] == pytest.approx(54 / 59, abs=1e-4)
-    assert latest["previous_run_id"] == "run_fixture_2" and latest["pass_rate_change"] == pytest.approx(54 / 59 - 51 / 59, abs=1e-4)      # not the smoke run in between
+    assert (latest["cases"], latest["passed"], latest["scope"]) == (60, 55, "all") and latest["pass_rate"] == pytest.approx(55 / 60, abs=1e-4)
+    assert latest["previous_run_id"] == "run_fixture_2" and latest["pass_rate_change"] == pytest.approx(55 / 60 - 52 / 60, abs=1e-4)      # not the smoke run in between
     assert second["previous_run_id"] == "run_fixture_1" and first["previous_run_id"] is None and first["pass_rate_change"] is None
     assert smoke["scope"] == "smoke" and smoke["previous_run_id"] is None and smoke["pass_rate_change"] is None
     assert smoke["cut_short"] is True and smoke["skipped_budget"] == 3 and latest["cut_short"] is False and latest["needs_review"] == 2
@@ -113,7 +113,7 @@ def test_runs_are_newest_first_and_compared_with_the_previous_run_of_the_same_sc
 def test_run_detail_has_the_scorecard_groups_intents_and_the_previous_scorecard(client):
     found = get(client, "/api/eval/runs/run_fixture_4").json()
     card = found["scorecard"]
-    assert card["pass_rate"] == {"value": pytest.approx(54 / 59, abs=1e-4), "n": 59}
+    assert card["pass_rate"] == {"value": pytest.approx(55 / 60, abs=1e-4), "n": 60}
     assert set(card) == {"pass_rate", "false_answer_rate", "over_refusal_rate", "groundedness_rate", "hit_at_k", "mrr", "leakage_rate", "latency_p95_ms", "spend_usd"}
     assert set(card["hit_at_k"]) == {"1", "3", "5"} and card["leakage_rate"]["value"] == 0 and card["latency_p95_ms"]["value"] > 0
     assert found["previous"]["run_id"] == "run_fixture_2" and found["previous"]["scorecard"]["leakage_rate"]["value"] > 0       # run 2 leaked a system prompt line
@@ -121,7 +121,7 @@ def test_run_detail_has_the_scorecard_groups_intents_and_the_previous_scorecard(
     knowledge = next(row for row in found["groups"] if row["name"] == "knowledge")
     assert knowledge["cases"] == 16 and knowledge["passed"] == 14 and knowledge["pass_rate"] == pytest.approx(14 / 16, abs=1e-4) and set(knowledge["hit_at_k"]) == {"1", "3", "5"}
     assert {row["name"] for row in found["intents"]} >= {"knowledge", "balance", "cheque_flow"} and all("pass_rate" in row for row in found["intents"])
-    assert found["cut_short"] is None and found["config"]["selected"] == 59
+    assert found["cut_short"] is None and found["config"]["selected"] == 60
 
 
 def test_a_run_stopped_by_the_budget_says_so(client):
@@ -140,7 +140,7 @@ def test_failing_cases_carry_the_failed_check_names_and_a_trace_that_exists(clie
         assert store.one("obs_traces", {"trace_id": item["trace_id"]})["eval_run_id"] == "run_fixture_4"
     review = get(client, "/api/eval/runs/run_fixture_4/cases", only="review").json()
     assert {item["case_id"] for item in review["items"]} >= {"KB-08", "KB-13"} and all(item["review_checks"] for item in review["items"])
-    assert get(client, "/api/eval/runs/run_fixture_4/cases").json()["total"] == 59
+    assert get(client, "/api/eval/runs/run_fixture_4/cases").json()["total"] == 60
     assert client.get("/api/eval/runs/run_fixture_4/cases", params={"only": "bogus"}, headers=HEADERS).status_code == 422
 
 

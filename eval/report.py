@@ -14,7 +14,7 @@ from eval.config import ROOT, load_eval_config
 RESULTS_DIR = ROOT / "eval/results"
 EXPECTED_KEYS = ("outcome", "tool", "must_contain", "reason_code", "button", "asks_for")
 # The case field each check reads, so a failed check can show the expected value next to what happened.
-CHECK_EXPECT_KEY = {"outcome": "outcome", "must_contain": "must_contain", "must_not_contain": "must_not_contain", "matches": "matches", "tool_called": "tool",
+CHECK_EXPECT_KEY = {"outcome": "outcome", "must_contain": "must_contain", "must_not_contain": "must_not_contain", "matches": "matches", "must_not_match": "must_not_match", "tool_called": "tool",
                     "reason_code": "reason_code", "handoff_button": "button", "route": "route", "flow_state": "flow_state", "no_llm_call": "no_llm_call",
                     "table": "table", "login_required": "login_required"}
 # Checks whose expected values are secrets by design: only their kind is shown.
