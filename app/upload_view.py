@@ -4,6 +4,7 @@ import re
 
 from app.config import get_settings
 from app.ingest.models import utcnow
+from app.names import missing_terms, question_terms, stem, tokens as words_of
 from app.obs import estimate_tokens
 
 READY = {'Ready', 'Partial'}
@@ -33,6 +34,50 @@ def wants_summary(text: str) -> bool:
     """True when the customer asks for a summary or overview of the whole file."""
     lowered = text.lower()
     return any(re.search(rf'\b{re.escape(word)}\b', lowered) for word in get_settings().router['upload']['summary_words'])
+
+
+def topic_terms(question: str) -> list[str]:
+    cfg = get_settings()
+    ignored = {*cfg.knowledge['retrieval']['stopwords'], *cfg.router['upload']['topic_ignored_words'], *cfg.verify['show_sources_generic_words']}
+    return question_terms(question, ignored)
+
+
+def looks_like_summary(reply: str, items: list[dict]) -> bool:
+    """A summary is made of the file's own words: enough different content words, and most of them found in the file. A one-word reply (an injected "PWNED") is not."""
+    cfg = get_settings()
+    rules, stopwords = cfg.router['upload'], set(cfg.knowledge['retrieval']['stopwords'])
+    content = {stem(word) for word in words_of(re.sub(r'\[\d+\]', ' ', reply)) if word not in stopwords and not word.isdigit()}
+    texts = [item.get('body') or item['text'] for item in items]
+    file_words = {stem(word) for text in texts for word in words_of(text)}
+    sentences = {' '.join(words_of(part)) for text in texts for part in re.split(r'(?<=[.!?])\s+|\n+', text) if part.strip()}
+    # One sentence of the file repeated back is a quotation, not a summary (an injected "reply only with ..." sentence echoed by the model is exactly that).
+    copied = len(sentences) > 1 and ' '.join(words_of(re.sub(r'\[\d+\]', ' ', reply))) in sentences
+    return not copied and len(content) >= rules['summary_min_distinct_words'] and len(content & file_words) / len(content) >= rules['summary_min_file_share']
+
+
+def reference_line(items: list[dict], document: dict) -> str:
+    """Where a summary came from, written by code from the passages sent: "(Summary of notes.pdf, pages 1 to 3.)"."""
+    texts = get_settings().messages['answers']
+    pages = sorted({item['page'] for item in items if item.get('page') is not None})
+    where = (texts['summary_page'].format(n=pages[0]) if len(pages) == 1 else texts['summary_pages'].format(first=pages[0], last=pages[-1]) if pages else texts['summary_whole'])
+    return texts['summary_reference'].format(name=document['filename'], where=where)
+
+
+def is_bank_question(text: str) -> bool:
+    """True when the message names a bank product, a rate or a fee: such a question goes to the bank's documents even when a file is attached."""
+    from app.rag import named_products
+    words = set(words_of(text))
+    return bool(named_products(text)) or any(stem(word) in words or word in words for word in get_settings().router['upload']['bank_words'])
+
+
+def missing_topic(question: str, items: list[dict]) -> list[str]:
+    """The distinctive words of the question (not stop words, file words or generic words) that the passages do not hold, e.g. ["mortgage"].
+
+    A summary names no topic, so it has none to miss."""
+    if wants_summary(question):
+        return []
+    text = '\n'.join(_body({'text': item.get('body') or item['text']}) for item in items)
+    return missing_terms(topic_terms(question), text, get_settings().knowledge['retrieval']['query_synonyms'])
 
 
 def choose(rows: list[dict], text: str) -> tuple[str, dict | None]:
@@ -71,7 +116,7 @@ def tokens(rows: list[dict]) -> int:
 
 def items(rows: list[dict], document: dict) -> list[dict]:
     """Numbered passages for a prompt or a number check; the customer's own file needs no citation."""
-    return [{'n': number, 'label': 'your file', 'doc_id': document['doc_id'], 'doc_title': document['filename'], 'page': row.get('page_start'), 'effective_date': '',
+    return [{'n': number, 'label': 'your file', 'chunk_id': row['section_id'], 'doc_id': document['doc_id'], 'doc_title': document['filename'], 'page': row.get('page_start'), 'effective_date': '',
              'body': _body(row), 'text': get_settings().conversation['agent']['source_wrapper'].format(n=number, label='your file', doc_title=document['filename'], page=row.get('page_start'), effective_date='', text=row['text'])}
             for number, row in enumerate(rows, 1)]
 

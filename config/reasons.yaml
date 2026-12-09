@@ -37,6 +37,8 @@ turn_reasons:
   forbidden_request: {severity: info, sentence: "The message asked for private instructions or card data, so it was refused."}
   message_rejected: {severity: info, sentence: "The message was empty or longer than the allowed length."}
   upload_limit: {severity: info, sentence: "More files were attached to one message than the chat allows."}
+  summary_rejected: {severity: warning, sentence: "The summary the model wrote was not a summary of the customer's file (too short, or not made of the file's own words), so it was replaced instead of being shown."}
+  topic_not_in_file: {severity: info, sentence: "A key word of the question (for example mortgage) is not in the passages found in the customer's file, so the assistant said it could not find it instead of letting the model answer."}
   rate_not_listed: {severity: info, sentence: "The customer named a tenure or segment the rate table does not list, so the assistant said which ones are listed instead of giving another row's rate, and offered a person."}
   unreadable_image: {severity: warning, sentence: "The customer's file had no readable text, so the assistant said so instead of guessing."}
   handoff_requested: {severity: info, sentence: "The customer asked for a person or the situation needed one (for example a lost card)."}
@@ -47,7 +49,7 @@ limits_hit:
   agent.prompt_token_budget: {severity: warning, sentence: "The prompt sent to the model (system prompt, tool descriptions and history) was about {tokens} estimated tokens, over the {budget} the agent is meant to stay within. The reply was still produced; the trace is marked partial only to flag the size."}
 
 # The runner's configured decline keys and the reason each one means.
-decline_codes: {not_found: no_match, not_found_own: no_match, unverified_number: number_check_failed, unverified_number_own: number_check_failed, limit_reached: limit_reached}
+decline_codes: {not_summarised: summary_rejected, not_in_file: topic_not_in_file, not_found: no_match, not_found_own: no_match, unverified_number: number_check_failed, unverified_number_own: number_check_failed, limit_reached: limit_reached}
 # Reply reasons that are failures rather than answers or declines.
 error_replies: [retry_later, invalid_argument, upstream_error, rate_limited]
 

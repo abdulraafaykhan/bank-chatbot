@@ -16,6 +16,14 @@ auth:
 flow:
   confirm_unclear: "Please reply Confirm to submit, Change to edit something, or Cancel."
   expired: "That request expired. Would you like to start again?"
+  # The address step (app/flows.py address_turn): what was understood, what is still needed.
+  address_have: "I have {parts}."
+  address_need: "I still need {parts}."
+  address_pin_digits: "The PIN code needs exactly {digits} digits."
+  address_line_length: "The address line needs {min} to {max} characters."
+  address_labelled: "Write them like this: city Mumbai, state Maharashtra."
+  address_labels: {line1: "the address line", city: "the city", state: "the state", pin: "the {digits}-digit PIN code"}
+  address_join: " and "
   busy: "You have a {flow} request open. Please finish or cancel it first."
   cancelled: "Done, I've cancelled that request."
   submitted_error: "I couldn't submit that just now, and nothing was created. Please try again."
@@ -45,6 +53,12 @@ answers:
   not_found_own: "I couldn't find that in your uploaded file. Could you rephrase it or name the section you mean? Would you like me to connect you with our team?"
   unverified_number: "I couldn't confirm that figure against our documents, so I won't guess. Would you like me to connect you with our team?"
   unverified_number_own: "I couldn't confirm that figure against your file, so I won't guess. Would you like me to connect you with our team?"
+  summary_reference: "(Summary of {name}, {where}.)"
+  summary_page: "page {n}"
+  summary_pages: "pages {first} to {last}"
+  summary_whole: "the whole file"
+  not_summarised: "I couldn't summarise {name} reliably. Would you like me to connect you with our team?"
+  not_in_file: "I couldn't find that in your file ({name}). Would you like me to connect you with our team?"
   # One preface per reason and source, shown above the source text when a reply fails verification (the customer's own file is never "our documents").
   show_sources:
     number_bank: "I couldn't verify my summary against the source, so here is what the bank's documents say:"

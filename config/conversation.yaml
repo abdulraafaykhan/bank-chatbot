@@ -62,10 +62,9 @@ personal_topics:
 - chekbook
 - account
 - request
-# A short reply to an open choice question (pages, delivery, card type) that is no question, names no valid option and no other step is a wrong
-# answer: code replies with the step's allowed options and asks again, the model and the documents are not asked.
+# While a flow step waits for its answer, a message that is no question, command, urgent or personal matter, other service or app-help request belongs to the flow:
+# a valid answer moves on, anything else gets the step's own message from code and the step stays. The model and the documents are not asked.
 flow_answer:
-  max_words: 6
   question_starts: [how, what, whats, which, when, where, why, who, can, could, does, do, is, are, will, tell, explain]
 public:
 - '?'

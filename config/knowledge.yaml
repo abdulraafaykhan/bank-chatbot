@@ -119,6 +119,12 @@ messages:
   rate_for_tenure: " for {tenure}"
   rate_join: " and "
   rate_value: {rate_percent: "{value}%", fee_percent: "{value}% fee", amount_paise: "{value}"}
+  # Every segment's rate for one product and tenure, when the customer named no segment (app/rag.py rate_listing).
+  rate_listing: "{product}{qualifiers}: {entries} (effective {effective_date})."
+  rate_listing_dated: "{product}{qualifiers}: {entries}."
+  rate_listing_entry: "{segment} {value}"
+  rate_listing_entry_dated: "{segment} {value} (effective {effective_date})"
+  rate_listing_join: ", "
   tenure_not_listed: "{product} rates are listed for {tenures}, not for {asked}."
   segment_not_listed: "{product} rates{tenure} are listed for the {segments} segment, not for the {segment} segment."
   not_found: "No matching information was found."

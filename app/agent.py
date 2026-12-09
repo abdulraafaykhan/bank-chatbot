@@ -326,9 +326,10 @@ class Runner:
         searches = [(name, result) for name, result in results if name.startswith('search_')]
         return bool(results) and len(searches) == len(results) and all(result['data'].get('no_good_match') for _, result in searches)
 
-    def _decline(self, key, code=None):
+    def _decline(self, key, code=None, **fields):
         reasons.note(code or get_settings().reasons['decline_codes'].get(key, key))
-        return {'reply': get_settings().messages['answers'][key], 'citations': [], 'usage': self.usage, 'offer_handoff': True, 'reason': key}
+        reply = get_settings().messages['answers'][key]
+        return {'reply': reply.format(**fields) if fields else reply, 'citations': [], 'usage': self.usage, 'offer_handoff': True, 'reason': key}
 
     def _repair(self, reply, errors, registry):
         """Rewrite the one failing sentence from the passages it cites. None (then a decline) when that is not possible."""
@@ -356,7 +357,7 @@ class Runner:
         if not isinstance(text, str) or not text.strip() or token in text:
             return None
         fixed = reply.replace(failed[0], text.strip())
-        return fixed if check(fixed, registry.results)[0] else None
+        return fixed if check(fixed, registry.results, registry.cite)[0] else None
 
     @staticmethod
     def _guard(reply):
@@ -549,6 +550,14 @@ class Runner:
             log.step('VERIFY', 'no good match; configured decline', why='every search was below the relevance thresholds')
             return self._decline('not_found' if any(name == 'search_bank_knowledge' for name, _ in registry.results) else 'not_found_own')
         reply = canonical_citations(reply)
+        if own:
+            from app import upload_view
+            cited = {str(number) for number in re.findall(r'\[(\d+)\]', reply)}
+            passages = [item for _, result in registry.results for item in result.get('data', {}).get('items', []) if str(item.get('n')) in cited]
+            missing = upload_view.missing_topic(registry.message, passages) if passages else []
+            if missing:
+                log.step('VERIFY', 'the cited passages do not hold the question topic; configured decline', terms=missing, why='every distinctive word of the question must appear in the passages the answer cites')
+                return self._decline('not_in_file', name=passages[0].get('doc_title', ''))
         # Only exact-display tools are appended; other tool displays (such as a search message) are for the model only.
         shown = cfg.conversation['display_tools']
         displays = list(dict.fromkeys(result['display'] for name, result in registry.results if name in shown and result.get('display')))
@@ -556,7 +565,7 @@ class Runner:
             if display not in reply:
                 reply += '\n' + display
         with log.span('VERIFY', 'number check', module=check.__module__, function=check.__qualname__):
-            valid, errors = check(reply, registry.results)
+            valid, errors = check(reply, registry.results, registry.cite)
             log.attrs(number_check=not errors['numbers'], citation_check=not errors['citations'] and not errors['missing_citation'], repaired=not valid,
                       failed_numbers=[f'{value}{" " + unit if unit else ""}' for value, unit in errors['numbers']], failed_citations=errors['citations'], missing_citation=errors['missing_citation'])
             # Noted inside the span, so the dashboard links the reason to this check.

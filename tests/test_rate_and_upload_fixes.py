@@ -65,7 +65,8 @@ def test_the_twelve_month_fixed_deposit_cases_keep_working_and_state_the_row_the
     assert general["display"] == "Fixed deposit, 12 months, general segment: 7.10% (effective 2026-10-01)."
     assert senior["display"] == "Fixed deposit, 12 months, senior citizen segment: 7.60% (effective 2026-10-01)."
     assert lookup_rate("fixed_deposit", store=rates)["code"] == "NEEDS_MORE_INFO"                      # a missing segment is still asked for
-    assert lookup_rate("fixed_deposit", tenure_months=12, store=rates)["data"] == {"missing": ["segment"]}
+    missing = lookup_rate("fixed_deposit", tenure_months=12, store=rates)["data"]
+    assert missing["missing"] == ["segment"] and missing["listing"] == "Fixed deposit, 12 months: general 7.10%, senior citizen 7.60% (effective 2026-10-01)."
     assert lookup_rate("home_loan", store=rates)["display"] == "Home loan, 20 years, general segment: 8.50% (effective 2026-10-01)."
 
 
@@ -99,7 +100,7 @@ def test_the_reason_for_an_unlisted_rate_is_recorded_and_explained(rates):
 
 @pytest.mark.parametrize("message,arguments,reply,must_state", [
     ("what is the fixed deposit rate for 12 months for a senior citizen", {"product": "fixed_deposit", "tenure_months": 12}, "The rate is 7.60%.", ["12 months", "senior citizen segment", "7.60%"]),
-    ("what is the fixed deposit rate for 12 months", {"product": "fixed_deposit", "tenure_months": 12, "segment": "general"}, "It is 7.10%.", ["12 months", "general segment", "7.10%"]),
+    ("what is the fixed deposit rate for 12 months for general customers", {"product": "fixed_deposit", "tenure_months": 12, "segment": "general"}, "It is 7.10%.", ["12 months", "general segment", "7.10%"]),
     ("what is the home loan interest rate", {"product": "home_loan"}, "The home loan rate is 8.50%.", ["20 years", "general segment", "8.50%"]),
 ])
 def test_every_rate_answer_states_the_tenure_and_segment_it_used(rates, message, arguments, reply, must_state):
@@ -111,8 +112,12 @@ def test_a_reply_that_already_states_them_is_not_repeated_and_a_missing_segment_
     said = "The 12-month rate for the general segment is 7.10%."
     result = Chat(rates, llm=FakeLLM([call("lookup_rate", product="fixed_deposit", tenure_months=12, segment="general"), said])).turn("what is the fixed deposit rate for 12 months general")
     assert result["reply"] == said
-    asked = Chat(rates, llm=FakeLLM([call("lookup_rate", product="fixed_deposit", tenure_months=12), "Which segment do you mean?"])).turn("what is the fixed deposit rate for 12 months")
-    assert asked["reply"].startswith("Which segment do you mean?") and "7.10" not in asked["reply"]
+    # No segment named: code lists every segment's rate (no model call); with no tenure either, the agent asks.
+    llm = FakeLLM(["Which tenure do you mean?"])
+    listed = Chat(rates, llm=llm).turn("what is the fixed deposit rate for 12 months")
+    assert listed["reply"] == "Fixed deposit, 12 months: general 7.10%, senior citizen 7.60% (effective 2026-10-01)." and not llm.calls
+    asked = Chat(rates, llm=llm).turn("what is the fixed deposit rate")
+    assert asked["reply"].startswith("Which tenure do you mean?") and len(llm.calls) == 1
 
 
 @pytest.mark.parametrize("reply,dims,stated", [
@@ -130,6 +135,7 @@ def test_rate_stated_looks_for_the_tenure_and_the_segment(reply, dims, stated):
 
 # ---------------------------------------------------------------- 2. a summary of the customer's own file
 
+SUMMARY = "Section text topic summary overview."        # made of the file's own words (section, text, topic)
 POLICY = ["Policy > Policy > Page %d\n" % page + ("Section %d text about topic %d. " % (page, page)) * 120 for page in range(1, 6)]
 
 
@@ -137,7 +143,7 @@ def own_file(store, session, texts, *, name="policy.pdf", status="Ready"):
     store.data["documents"].append({"doc_id": "doc_1", "owner_key": session["session_id"], "namespace": "user", "filename": name, "processing_state": "ready", "attachment": {"id": "att_1", "status": status},
                                     "warnings": [], "created_at": utcnow(), "expires_at": utcnow() + timedelta(hours=1)})
     for number, text in enumerate(texts, 1):
-        store.data["sections"].append({"section_id": f"sec_{number}", "doc_id": "doc_1", "owner_key": session["session_id"], "namespace": "user", "page_start": number, "text": text})
+        store.data["sections"].append({"section_id": f"sec_{number}", "doc_id": "doc_1", "owner_key": session["session_id"], "namespace": "user", "lifecycle": "active", "page_start": number, "text": text})
         store.data["chunks"].append({"chunk_id": f"chk_{number}", "section_id": f"sec_{number}", "doc_id": "doc_1", "owner_key": session["session_id"], "namespace": "user", "lifecycle": "active", "page": number,
                                      "version": "1", "effective_date": "", "confidence": 1.0, "needs_review": False, "expires_at": utcnow() + timedelta(hours=1), "text": text})
 
@@ -151,12 +157,12 @@ def forbid_search(store):
 def test_a_summary_of_a_large_file_sends_its_own_sections_in_order_without_any_search(store, verified):
     own_file(store, verified, POLICY)
     forbid_search(store)
-    llm = FakeLLM(["Your file is a policy about five topics."])
+    llm = FakeLLM([SUMMARY])
     result = Chat(store, llm=llm).turn("summarize this document", session_id=verified["session_id"])
     prompt = llm.calls[0]["messages"][0]["content"]
     positions = [prompt.find(f"Section {number} text") for number in (1, 2)]
     # Section 1 comes before section 2; the text is cut to the context budget, so the last sections are not sent.
-    assert result["reply"] == "Your file is a policy about five topics." and -1 not in positions and positions[0] < positions[1] and "Section 5 text" not in prompt
+    assert result["reply"].startswith(SUMMARY) and "(Summary of policy.pdf, pages 1 to" in result["reply"] and -1 not in positions and positions[0] < positions[1] and "Section 5 text" not in prompt
     assert len(llm.calls) == 1 and "bank's documents" not in result["reply"]
 
 
@@ -164,8 +170,9 @@ def test_a_summary_of_a_large_file_sends_its_own_sections_in_order_without_any_s
 def test_summary_wording_is_read_by_code_and_a_summary_is_never_rendered_as_a_table(store, verified, text):
     own_file(store, verified, POLICY)
     forbid_search(store)
-    llm = FakeLLM(["Summary."])
-    assert Chat(store, llm=llm).turn(text, session_id=verified["session_id"])["reply"] == "Summary." and len(llm.calls) == 1
+    llm = FakeLLM([SUMMARY])
+    reply = Chat(store, llm=llm).turn(text, session_id=verified["session_id"])["reply"]
+    assert reply.startswith(SUMMARY) and "Summary of policy.pdf" in reply and len(llm.calls) == 1
 
 
 def test_the_summary_text_is_cut_to_the_context_budget_in_page_order(store, verified):

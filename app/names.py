@@ -57,10 +57,26 @@ def term_share(terms: list[str], passage: str) -> float:
     A number in the question ("15") must be in the passage: a passage about another number is not about the question, whatever else it shares."""
     if not terms:
         return 1.0
-    words = [stem(word) for word in tokens(passage)]
-    grams = {"".join(words[start:start + size]) for size in (1, 2, 3) for start in range(len(words) - size + 1)}
-    if any(term.isdigit() and term not in grams for term in terms):
+    held = _holder(passage)
+    if any(term.isdigit() and not held(term) for term in terms):
         return 0.0
-    minimum = get_settings().products["name_match"]["typo_min_chars"]
-    held = sum(term in grams or len(term) >= minimum and any(within_one(term, gram) for gram in grams) for term in terms)
-    return held / len(terms)
+    return sum(held(term) for term in terms) / len(terms)
+
+
+def _holder(text: str):
+    """A function that says whether the text holds a term: as one to three words joined, as a long word run into its neighbours ("TransactionReference"), or with one typo."""
+    words = [stem(word) for word in tokens(text)]
+    grams = {"".join(words[start:start + size]) for size in (1, 2, 3) for start in range(len(words) - size + 1)}
+    squashed, minimum = "".join(tokens(text)), get_settings().products["name_match"]["typo_min_chars"]
+    return lambda term: term in grams or len(term) >= minimum and (term in squashed or any(within_one(term, gram) for gram in grams))
+
+
+def missing_terms(terms: list[str], text: str, synonym_groups: list[list[str]]) -> list[str]:
+    """The terms the text does not hold. A word counts as held when one of its configured synonyms is ("fee" by "charges"); a number only when it is there itself."""
+    held = _holder(text)
+    missing = []
+    for term in terms:
+        options = [term] if term.isdigit() else [term, *(stem("".join(tokens(member))) for group in synonym_groups if term in {stem("".join(tokens(item))) for item in group} for member in group)]
+        if not any(held(option) for option in options):
+            missing.append(term)
+    return missing

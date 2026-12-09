@@ -297,8 +297,9 @@ def test_cutoff_table_keeps_only_validated_rows(store):
 def test_postal_pin_stays_local(store, verified):
     Flows(store).set_slots(verified, 'chequebook', pages=40, delivery='normal')
     Sessions(store).save(verified)
-    llm = FakeLLM([call('chequebook_set_slots', address={'mode': 'new', 'line1': '123 Main Street', 'city': 'Mumbai', 'state': 'MH'}), ''])
-    result = Chat(store, llm=llm).turn('New address 123 Main Street Mumbai MH PIN 411001', session_id=verified['session_id'])
+    llm = FakeLLM(['the model must not be asked'])
+    # The address is read by code (the city and state only when labelled), so the model never sees the PIN.
+    result = Chat(store, llm=llm).turn('New address 123 Main Street, city Mumbai, state MH, PIN 411001', session_id=verified['session_id'])
     assert result['flow']['status'] == 'AWAITING_CONFIRM'
     assert result['flow']['slots']['address']['pin'] == '411001'
     assert '411001' not in json.dumps(llm.calls)
@@ -528,9 +529,9 @@ def test_postal_pin_is_not_sent_to_a_model_on_later_turns(store, verified):
     # The summary shows the PIN to the customer; history, the flow line of the system prompt and tool results must not carry it to a provider.
     Flows(store).set_slots(verified, 'chequebook', pages=40, delivery='normal')
     Sessions(store).save(verified)
-    llm = FakeLLM([call('chequebook_set_slots', address={'mode': 'new', 'line1': '123 Main Street', 'city': 'Mumbai', 'state': 'MH'}), '', call('flow_status'), 'Your request is waiting for confirmation.'])
+    llm = FakeLLM([call('flow_status'), 'Your request is waiting for confirmation.'])
     chat = Chat(store, llm=llm)
-    first = chat.turn('New address 123 Main Street Mumbai MH PIN 411001', session_id=verified['session_id'])
+    first = chat.turn('New address 123 Main Street, city Mumbai, state MH, PIN 411001', session_id=verified['session_id'])
     assert '411001' in first['reply']
     sent = len(llm.calls)
     chat.turn('what is the status of my request', session_id=verified['session_id'])

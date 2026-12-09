@@ -123,7 +123,7 @@ def test_a_wrong_answer_at_the_delivery_step_and_for_a_debit_card_gets_that_step
     ('60', 0),
     ('how many pages can it have at maximum', 0),       # a side question: the facts path, no model
     ('what are the NEFT charges?', 1),                  # a question: the agent or knowledge, as before
-    ('I want 40 pages with urgent delivery', 1),        # two valid options: the model reads them into the request
+    ('I want 40 pages with urgent delivery', 0),        # two valid options: read by code, the request moves to the address step
     ('change the address', 1),                          # a command for the open request
 ])
 def test_valid_answers_questions_and_commands_are_not_taken_for_wrong_answers(store, verified, text, calls):
@@ -133,14 +133,15 @@ def test_valid_answers_questions_and_commands_are_not_taken_for_wrong_answers(st
     assert len(llm.calls) == calls and result['reply'] != get_settings().flows['chequebook']['steps'][0]['on_invalid'] and result['flow']['flow'] == 'chequebook'
 
 
-def test_the_address_step_is_not_a_choice_question_and_is_left_to_the_agent(store, verified):
+def test_the_address_step_reads_free_text_in_code_and_does_not_hand_it_to_the_agent(store, verified):
     chat = opened(store, verified)
     sid = verified['session_id']
     chat.turn('40 pages', session_id=sid)
     chat.turn('normal', session_id=sid)
-    llm = chat.runner.llm = FakeLLM(['Please share the full address.'])
+    llm = chat.runner.llm = FakeLLM(['the model must not be asked'])
     result = chat.turn('somewhere nice', session_id=sid)
-    assert len(llm.calls) == 1 and result['flow']['slots'] == {'pages': 40, 'delivery': 'normal'}
+    # Free text at the address step belongs to the flow: code keeps the line and asks for what is missing.
+    assert not llm.calls and result['flow']['slots'] == {'pages': 40, 'delivery': 'normal'} and result['reply'].startswith('I have the address line')
 
 
 # ---------------------------------------------------------------- 4. every handoff reply carries the contact text and the button

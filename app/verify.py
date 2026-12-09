@@ -55,7 +55,7 @@ def _matches(value, unit, known, known_unit):
     return close and (unit is None or known_unit is None or unit == known_unit)
 
 
-def check(reply, results):
+def check(reply, results, cite=True):
     reply = canonical_citations(reply)
     evidence = json.dumps([value for _, value in results], ensure_ascii=False, default=str)
     allowed = numbers(evidence)
@@ -67,7 +67,8 @@ def check(reply, results):
     items = [item for _, result in results for item in result.get('data', {}).get('items', []) if 'n' in item]
     sources = {str(item['n']) for item in items}
     citations = re.findall(r'\[(\d+)\]', reply)
-    # A reply drawn only from the customer's own file need not cite it; any bank passage must be cited.
-    needs_citation = any(item.get('label') != OWN_LABEL for item in items)
+    # The same rule for the customer's own file as for the bank's documents: a reply built from passages must cite them.
+    # A summary is the exception (cite=False): code attaches the page references after the check, so the model is not asked to cite.
+    needs_citation = cite and bool(items)
     missing = needs_citation and not citations and reply not in get_settings().messages['answers'].values()
     return not bad and not missing and all(citation in sources for citation in citations), {'numbers': bad, 'citations': [value for value in citations if value not in sources], 'missing_citation': missing}

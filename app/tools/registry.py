@@ -221,6 +221,7 @@ class Registry:
         self._has_uploads = None
         self.flows, self.sessions = Flows(store), Sessions(store)
         self.calls, self.results = 0, []
+        self.cite = True
         # Per-turn counters of successful model responses and provider attempts, and tool results a fallback model can reuse.
         self.steps, self.attempts, self.refused, self.history_tokens = 0, 0, None, 0
         self.executed, self.replay = {}, {}
@@ -299,7 +300,7 @@ class Registry:
 
     def visible(self):
         mine = ['search_my_documents', 'list_my_documents', 'delete_my_documents'] if self.uploads() else []
-        public = ['search_bank_knowledge', *mine, 'lookup_rate', 'emi_calculator', 'start_authentication', 'escalate_to_human']
+        public = ['', *mine, 'lookup_rate', 'emi_calculator', 'start_authentication', 'escalate_to_human']
         if not self.verified():
             return public
         active = self.session.get('active_flow')

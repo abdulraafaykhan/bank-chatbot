@@ -384,6 +384,24 @@ def rate_stated(reply: str, dims: dict) -> bool:
     return not dims.get("segment") or any(re.search(rf"\b{re.escape(word)}\b", text) for word in [*words, dims["segment"].replace("_", " ")])
 
 
+def rate_listing(product: str, rows: list[dict]) -> str:
+    """One line with every segment's rate for a product and tenure, built by code from the rows (the newest row of each segment)."""
+    cfg = get_settings()
+    messages, label = cfg.knowledge["messages"], cfg.products["products"][product]["label"]
+    latest = {}
+    for row in rows:                                    # rows come newest first
+        latest.setdefault(row["dims"].get("segment"), row)
+    chosen = sorted(latest.values(), key=lambda row: row["dims"].get("segment") or "")
+    first = chosen[0]["dims"]
+    qualifiers = ", " + tenure_text(first["tenure_months"]) if "tenure_months" in first else ""
+    dates = {row["effective_date"] for row in chosen}
+    entry = messages["rate_listing_entry"] if len(dates) == 1 else messages["rate_listing_entry_dated"]
+    shown = lambda row: ", ".join(messages["rate_value"][key].format(value=format_money(int(value)) if key == "amount_paise" else value) for key, value in row["values"].items() if key in messages["rate_value"])
+    entries = messages["rate_listing_join"].join(entry.format(segment=row["dims"]["segment"].replace("_", " "), value=shown(row), effective_date=row["effective_date"]) for row in chosen)
+    line = messages["rate_listing"] if len(dates) == 1 else messages["rate_listing_dated"]
+    return line.format(product=label, qualifiers=qualifiers, entries=entries, effective_date=chosen[0]["effective_date"])
+
+
 def _not_listed(store, query: dict, product: str, tenure_months, segment):
     """No row matches: say which tenures (or segments) the table lists for this product instead of answering from another row."""
     cfg = get_settings()
@@ -461,9 +479,11 @@ def lookup_rate(
         and len({row["dims"].get(field) for row in rows}) > 1
     ]
     if missing:
+        # Rows that differ only by segment: the model and the rate step both get every segment's rate, built by code.
+        listing = {"listing": rate_listing(product, rows)} if missing == ["segment"] and all("segment" in row["dims"] for row in rows) else {}
         return envelope(
             "NEEDS_MORE_INFO",
-            {"missing": missing},
+            {"missing": missing, **listing},
             cfg.knowledge["messages"]["missing_dimensions"].format(
                 fields=", ".join(missing)
             ),

@@ -10,6 +10,7 @@ from app.ingest.models import digest, utcnow
 from app.log import log, mask_text, traced
 from app.rag import envelope
 from app.session import is_verified
+from app.unsupported import decline
 
 
 class Flows:
@@ -42,7 +43,9 @@ class Flows:
         if active.get('change_requested'):
             return envelope('NEEDS_MORE_INFO', {'options': self.definition(active['flow'])['change_buttons']}, display=get_settings().conversation['safe']['change'])
         step = self.next_step(session)
-        return envelope('OK', {'flow': active['flow'], 'status': active['status'], 'slots': active['slots'], 'options': step.get('options', []) if step else self.definition(active['flow'])['confirm_buttons']}, display=step['question'] if step else active.get('summary', ''))
+        # An address step whose customer already chose "different address" asks for the details, not the choice again.
+        question = step.get('details_prompt', step['question']) if step and step['type'] == 'address' and active.get('address_draft') else step['question'] if step else active.get('summary', '')
+        return envelope('OK', {'flow': active['flow'], 'status': active['status'], 'slots': active['slots'], 'options': step.get('options', []) if step else self.definition(active['flow'])['confirm_buttons']}, display=question)
 
     @traced('FLOW', 'cancel flow', type='flow', event='cancel')
     def cancel(self, session):
@@ -246,23 +249,94 @@ class Flows:
                     return self.set_slots(session, active['flow'], **{step['slot']: value})
             if step['slot'] == 'pages' and lower.isdigit():
                 return self.set_slots(session, active['flow'], pages=int(lower))
-        if step and step['type'] == 'choice' and self._wrong_answer(active['flow'], step, lower):
-            # Code answers a wrong answer with the allowed options and asks again; it never reaches the documents or the model.
+        if not step or self._leaves_to_router(active['flow'], lower, address=step['type'] == 'address'):
+            return None
+        # From here the flow consumes the message: a valid answer moves on, anything else is answered by the step itself and the step stays.
+        if step['type'] == 'choice':
+            values = self._read_choices(active['flow'], step, lower)
+            if values:
+                return self.set_slots(session, active['flow'], **values)
             log.step('FLOW', 'answer not valid for the step', flow=active['flow'], slot=step['slot'])
             return envelope('INVALID_ARGUMENT', {'field': step['slot'], 'allowed': step['options']}, display=step['on_invalid'], hint=step['question'])
-        return None
+        # "a different address" or "use the address on file" is the choice, said in a sentence; a bare "new" or "home" must match exactly (above) because an address line may hold them.
+        for option in step['options']:
+            phrases = [str(option['label']).lower(), *(str(word).lower() for word in option['synonyms'] if ' ' in str(word))]
+            if not re.search(r'\d', lower) and any(re.search(rf'(?<!\w){re.escape(phrase)}(?!\w)', lower) for phrase in phrases):
+                return self.set_slots(session, active['flow'], address={'mode': option['value']})
+        return self.address_turn(session, step, text)
 
-    def _wrong_answer(self, flow, step, lower):
-        """A short message that is no question or command, names no valid option of any step and no other step, sent while a choice question is open ("100 pages")."""
+    def _leaves_to_router(self, flow, lower, *, address=False):
+        """True for a message the open request does not consume: a question, a change command, an urgent or personal matter, another service or an app-help request."""
         cfg = get_settings()
-        rules, words = cfg.conversation['flow_answer'], lower.split()
-        if not words or len(words) > rules['max_words'] or '?' in lower or words[0] in rules['question_starts']:
-            return False
-        if any(lower.startswith(word) for word in cfg.conversation['commands']['change']):
-            return False
-        for other in self.definition(flow)['steps']:
-            names = [other['slot'].replace('_', ' '), *cfg.router['facts']['slot_words'].get(other['slot'], [])] if other is not step else []
-            options = [alias for option in other.get('options', []) if other['type'] == 'choice' for alias in (option['value'], option['label'], *option['synonyms'])]
-            if any(re.search(rf'\b{re.escape(str(word).lower())}\b', lower) for word in [*names, *options]):
-                return False
-        return True
+        words, normalized = lower.split(), ' '.join(re.sub(r'[^\w\s]|_', '', lower).split())
+        # An address may start with a word that opens a question ("Do Bigha Colony, 12"): there a question mark, or a first word with no comma or number, makes it a question.
+        asks = words and words[0] in cfg.conversation['flow_answer']['question_starts'] and not (address and (',' in lower or re.search(r'\d', lower)))
+        if not words or '?' in lower or asks:
+            return True
+        urgent = [*cfg.router['agent']['escalation'], *cfg.unsupported['defer_words']]
+        others = [alias for name, aliases in cfg.conversation['flow_words'].items() if name != flow for alias in aliases]
+        return (any(lower.startswith(word) for word in cfg.conversation['commands']['change'])
+                or any(re.search(rf'\b{re.escape(word)}\b', lower) for word in urgent)
+                or any(word in lower for word in cfg.conversation['personal'])
+                or any(alias in lower for alias in others)
+                or any(re.search(pattern, normalized) for entry in cfg.router['app_help'] for pattern in entry['patterns'])
+                or bool(decline(lower)))
+
+    def _read_choices(self, flow, current, lower):
+        """The options the message names for this step and the steps after it, as whole words; a step with two different options named is not answered."""
+        steps = self.definition(flow)['steps']
+        values = {}
+        for step in steps[steps.index(current):]:
+            if step['type'] != 'choice':
+                continue
+            hits = [option for option in step['options'] if any(re.search(rf'(?<!\w){re.escape(str(alias).lower())}(?!\w)', lower) for alias in (option['value'], option['label'], *option['synonyms']))]
+            if len(hits) == 1:
+                values[step['slot']] = hits[0]['value']
+        return values
+
+    def address_turn(self, session, step, text):
+        """The address details, read by code: the line and the PIN from the text, the city and state only when labelled. What is understood is kept; only what is missing is asked for."""
+        messages, active = get_settings().messages['flow'], session['active_flow']
+        rules = step['new_address_fields']
+        required = [field for field, rule in rules.items() if not rule.get('optional')]
+        digits = rules['pin']['digits']
+        draft, found, problems, rest = {**(active.get('address_draft') or {}), 'mode': 'new'}, {}, [], text
+        for field, words in step.get('labels', {}).items():
+            match = re.search(rf"(?i)\b(?:{'|'.join(re.escape(word) for word in words)})\b\s*[:=\-]?\s*([^,;\n]+)", rest)
+            if match:
+                found[field], rest = match[1].strip(), rest[:match.start()] + ' ' + rest[match.end():]
+        number = re.search(r'(?i)\bpin(?:\s*code)?\s*[:=]?\s*(\d+)', rest) or next(iter(reversed(list(re.finditer(r'(?<![\d-])(\d{5,8})(?!\d)', rest)))), None)
+        if number:
+            rest = rest[:number.start()] + ' ' + rest[number.end():]
+            if len(number[1]) == digits:
+                found['pin'] = number[1]
+            else:
+                problems.append(messages['address_pin_digits'].format(digits=digits))
+        draft.update(found)
+        left = re.sub(r'(?i)\bpin(?:\s*code)?\b', ' ', rest)
+        left = re.sub(r'\s+', ' ', left).strip(' ,;:-')
+        absent = [field for field in ('city', 'state') if not draft.get(field)]
+        if left and not draft.get('line1'):
+            draft['line1'] = left
+        elif left and len(absent) == 1:
+            # One thing is missing and the customer answered the question about it.
+            draft[absent[0]] = left
+        line = draft.get('line1')
+        if line and not rules['line1']['min'] <= len(line) <= rules['line1']['max']:
+            problems.append(messages['address_line_length'].format(min=rules['line1']['min'], max=rules['line1']['max']))
+            draft.pop('line1')
+        missing = [field for field in required if not draft.get(field)]
+        if not missing and not problems:
+            return self.set_slots(session, active['flow'], address=draft)
+        active['address_draft'] = draft
+        named = lambda fields: self._join([messages['address_labels'][field].format(digits=digits) for field in fields])
+        have = [field for field in required if draft.get(field)]
+        parts = [*problems, *([messages['address_have'].format(parts=named(have))] if have else []), messages['address_need'].format(parts=named(missing))]
+        if 'city' in missing and 'state' in missing:
+            parts.append(messages['address_labelled'])
+        log.step('FLOW', 'address incomplete', flow=active['flow'], missing=missing)
+        return envelope('INVALID_ARGUMENT', {'field': 'address', 'missing': missing}, display=' '.join(parts), hint=step['details_prompt'])
+
+    @staticmethod
+    def _join(words):
+        return words[0] if len(words) == 1 else ', '.join(words[:-1]) + get_settings().messages['flow']['address_join'] + words[-1]

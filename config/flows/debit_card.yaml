@@ -30,7 +30,10 @@ steps:
       city: {required: true}
       state: {required: true}
       pin: {digits: 6}
-    on_invalid: "Please share the full address with a 6-digit PIN code."
+    # What the customer must send after choosing a different address; the city and state are read only when labelled (code never guesses them from the text).
+    details_prompt: "Please send the address line, city, state and 6-digit PIN code in one message, for example: 12 Main Road, Andheri, city Mumbai, state Maharashtra, PIN 400058."
+    labels: {city: [city, town], state: [state]}
+    on_invalid: "Please send the address line, city, state and 6-digit PIN code in one message, for example: 12 Main Road, Andheri, city Mumbai, state Maharashtra, PIN 400058."
 expected_days: {standard: 10, premium: 10}
 summary_template: |
   Please confirm your debit card request:

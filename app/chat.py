@@ -292,9 +292,6 @@ class Chat:
                     pin = parsed.postal_pin or parsed.code
                     if pin:
                         session['postal_pin'] = pin
-                    if re.fullmatch(r'(?:pin\s*)?\d+', parsed.command):
-                        draft = active.get('address_draft')
-                        fixed = self.flows.set_slots(session, active['flow'], address={**draft, 'pin': pin}) if draft else envelope('INVALID_ARGUMENT', display=step['on_invalid'])
             if not session.get('active_flow') and parsed.command in cfg.conversation['commands']['confirm'] and session.get('last_submission'):
                 request = session['last_submission']
                 fixed = envelope('OK', display=cfg.flows[request['type']]['success_template'].format(**request))
@@ -427,7 +424,10 @@ class Chat:
             # The reply to "which file?": answer the question that was asked, about the file now named.
             question = pending['question']
         elif not upload_view.pointing(parsed.text):
-            return None
+            # No pointer ("this file"): a question that names no bank product, rate or fee may still be about the file just uploaded, so it is searched first.
+            if status != 'ok' or upload_view.is_bank_question(parsed.text) or upload_view.wants_contents(question) or upload_view.wants_summary(question):
+                return None
+            return self._upload_answer(ctx, document, question, optional=True)
         texts = cfg.messages['file_view']
         if status == 'processing':
             log.path('code_only', reason='upload still processing')
@@ -450,11 +450,15 @@ class Chat:
             return {'reply': reply, 'citations': [], 'tools_called': [], 'history_text': texts['history_stub'].format(name=document['filename'])}
         return self._upload_answer(ctx, document, question)
 
-    def _upload_answer(self, ctx, document, question):
+    def _upload_answer(self, ctx, document, question, *, optional=False):
+        """Answer from the customer's file. With optional=True the file is only a first try: anything but a grounded passage match returns None and the normal route goes on."""
         cfg, session = get_settings(), ctx.session
-        log.path('rag', reason='question about the customer\'s own file: one model call without tools')
         registry = Registry(session, self.store, embeddings=self.embeddings, message=question)
         rows = upload_view.sections(self.store, document)
+        if optional and not rows:
+            return None
+        if not optional:
+            log.path('rag', reason='question about the customer\'s own file: one model call without tools')
         if not rows:
             # Nothing was read from the file: say so and say why in the trace, instead of searching an empty file.
             reasons.decide('code_only', 'upload_question', 'code_only')
@@ -470,8 +474,28 @@ class Chat:
         else:
             found = registry.tools['search_my_documents'].invoke({'query': question, 'doc_id': document['doc_id']})
             items = registry.results[-1][1]['data'].get('items', []) if found['code'] == 'OK' else []
+        missing = upload_view.missing_topic(question, items) if items else []
+        if optional and (not items or missing or not upload_view.topic_terms(question)):
+            log.step('RAG', 'the file does not answer; normal route', passages=len(items), missing=missing, why='the question names no bank product and the file holds no passage with its words')
+            return None
+        if optional:
+            log.path('rag', reason='question matched the customer\'s own file: one model call without tools')
         if not items:
             outcome = self.runner._decline('not_found_own')
+        elif missing:
+            # A word the question is about (for example "mortgage") is in none of the passages found: the model is not asked, so it cannot invent the link.
+            log.step('RAG', 'question topic not in the file; configured decline', terms=missing, why='every distinctive word of the question must appear in the passages')
+            outcome = self.runner._decline('not_in_file', name=document['filename'])
+        elif upload_view.wants_summary(question):
+            # The model summarises; code attaches where it came from and replaces anything that is not a summary of the file (text inside a file is data, never an instruction).
+            registry.cite = False
+            outcome = self.runner.answer(session, registry, 'upload_summary', question, items)
+            if not outcome.get('offer_handoff'):
+                if upload_view.looks_like_summary(outcome['reply'], items):
+                    outcome['reply'] += '\n\n' + upload_view.reference_line(items, document)
+                else:
+                    log.step('VERIFY', 'the reply is not a summary of the file; configured decline', why='a summary must be made of the file\'s own words')
+                    outcome = self.runner._decline('not_summarised', name=document['filename'])
         else:
             outcome = self.runner.answer(session, registry, 'upload_answer', question, items)
         outcome['tools_called'] = ['search_my_documents']
@@ -520,6 +544,11 @@ class Chat:
         registry = Registry(ctx.session, self.store, message=text)
         with log.span('API', 'code only reply', type='code_only', handler='rate_check', product=products[0]):
             found = registry.tools['lookup_rate'].invoke({'product': products[0], **named})
+        if found['code'] == 'NEEDS_MORE_INFO' and found['data'].get('listing') and 'segment' not in named:
+            # The rows differ only by segment and the customer named none: every segment's rate, from code.
+            log.path('code_only', reason='rate rows differ only by segment: all listed')
+            reasons.decide('code_only', 'rate', 'code_only')
+            return {'reply': found['data']['listing'], 'citations': [], 'tools_called': ['lookup_rate']}
         if not found['data'].get('not_listed'):
             return None
         log.path('code_only', reason='rate row not listed: ' + found['data']['not_listed'])
@@ -564,5 +593,5 @@ class Chat:
         cfg = get_settings()
         # Verification codes stay out of model history; labelled credentials are already masked.
         if not parsed.code:
-            session['history'].extend([{'role': 'user', 'content': parsed.text}, {'role': 'assistant', 'content': self.flows.hide_pin(session, mask_text(self._history_text(result)))}])
+            session['history'].extend([{'role': 'user', 'content': self.flows.hide_pin(session, parsed.text)}, {'role': 'assistant', 'content': self.flows.hide_pin(session, mask_text(self._history_text(result)))}])
             session['history'] = session['history'][-cfg.session['history_turns'] * 2:]

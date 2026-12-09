@@ -32,6 +32,13 @@ app_help:
 # A message that points at the customer's own upload. Without an upload in the session these never match.
 upload:
   pointers: ['\b(this|that|attached|uploaded|my)\s+(file|document|doc|pdf|image|picture|photo|screenshot|attachment|slip|receipt)\b', '\b(attached|uploaded|attachment)\b', '\b(screenshot|image|picture|photo)\b', '\bthis (says|shows|means|one)\b']
+  # A question with one of these (or naming a bank product) is about the bank, not about the customer's file; the file is searched first for any other question.
+  bank_words: [rate, rates, interest, fee, fees, charge, charges, emi, installment, instalment]
+  # A summary is only shown when it is made of the file's own words: this many different content words, this share of them found in the file.
+  summary_min_distinct_words: 5
+  summary_min_file_share: 0.5
+  # Words that name the kind of file or the act of asking, not the topic; the topic check (a question's distinctive words must be in the file's passages) skips them.
+  topic_ignored_words: [doc, pdf, image, picture, photo, screenshot, attachment, attached, uploaded, slip, receipt, page, section, text, mention, mentions, contain, contains, explain, describe, state, states, mean, means, meaning, regarding, concerning]
   # Asking for a summary or overview of the whole file: answered from the file's own sections in order, not from keyword matches.
   summary_words: [summarize, summarise, summary, overview, "main points", "key points", gist, "what is this about", "what's this about", "what does it say", "what does this say", "tell me about this"]
   # Asking to see the contents (rendered in code, no model) rather than a question about them.
